@@ -30,6 +30,7 @@ import { TacticsSet, TacticsExecutionState, TrailingStopConfig } from "../strate
 import { getStrategyManager } from "../strategy/manager";
 import { ATR } from "../strategy/indicators";
 import { getPaperTradingPersistence, PaperTradingPersistence } from "./persistence";
+import { getMemoryLock } from "../locks/memory-lock";
 
 // ==================== CONSTANTS ====================
 
@@ -54,6 +55,10 @@ export class PaperTradingEngine {
   
   // Tracking for funding
   private lastFundingTime: Map<string, number> = new Map();
+  
+  // Balance mutex locks for thread-safe operations
+  private balanceLocks: Map<string, Promise<void>> = new Map();
+  private static readonly BALANCE_LOCK_TIMEOUT_MS = 5000; // 5 seconds timeout
 
   constructor() {
     this.persistence = getPaperTradingPersistence();
@@ -318,7 +323,10 @@ export class PaperTradingEngine {
           });
 
           if (exitSignal && (exitSignal.type === "EXIT_LONG" || exitSignal.type === "EXIT_SHORT")) {
-            this.closePosition(account, position, currentPrice, "SIGNAL");
+            // Fire-and-forget с обработкой ошибок (closePosition теперь async)
+            this.closePosition(account, position, currentPrice, "SIGNAL").catch(err => {
+              console.error(`[PaperTrading] Error closing position ${position.id} on signal:`, err);
+            });
           }
         }
       }
@@ -398,15 +406,47 @@ export class PaperTradingEngine {
   }
 
   /**
-   * Закрыть позицию
+   * Закрыть позицию (с thread-safe balance update)
    */
-  closePosition(
+  async closePosition(
+    account: PaperAccount,
+    position: PaperPosition,
+    price: number,
+    reason: PaperTradeExit["reason"] = "MANUAL"
+  ): Promise<PaperTrade | null> {
+    // Position validation - проверяем состояние позиции
+    if (position.status !== "OPEN") {
+      console.warn(`[PaperTrading] Cannot close position ${position.id}: status is ${position.status}`);
+      return null;
+    }
+    
+    // Проверяем что позиция имеет положительный размер
+    if (position.totalSize <= 0) {
+      console.warn(`[PaperTrading] Cannot close position ${position.id}: zero size`);
+      return null;
+    }
+    
+    // Используем mutex для thread-safe обновления баланса
+    return this.withBalanceLock(account.id, async () => {
+      // Двойная проверка после получения lock
+      if (position.status !== "OPEN") {
+        console.warn(`[PaperTrading] Position ${position.id} was already closed`);
+        return null;
+      }
+      
+      return this.executeClosePosition(account, position, price, reason);
+    });
+  }
+
+  /**
+   * Внутренний метод закрытия позиции (без lock - вызывается только через closePosition)
+   */
+  private executeClosePosition(
     account: PaperAccount,
     position: PaperPosition,
     price: number,
     reason: PaperTradeExit["reason"] = "MANUAL"
   ): PaperTrade | null {
-    if (position.status !== "OPEN") return null;
 
     const fee = position.totalSize * price * (account.config.feePercent / 100);
     const pnl = position.direction === "LONG"
@@ -454,21 +494,30 @@ export class PaperTradingEngine {
   }
 
   /**
-   * Закрыть все позиции
+   * Закрыть все позиции (async для thread-safe)
    */
-  closeAllPositions(accountId: string, prices: Record<string, number>): PaperTrade[] {
+  async closeAllPositions(accountId: string, prices: Record<string, number>): Promise<PaperTrade[]> {
     const account = this.accounts.get(accountId);
     if (!account) return [];
 
     const trades: PaperTrade[] = [];
+    const closePromises: Promise<void>[] = [];
 
     for (const position of account.positions) {
       if (position.status === "OPEN") {
         const price = prices[position.symbol] || position.currentPrice;
-        const trade = this.closePosition(account, position, price, "MANUAL");
-        if (trade) trades.push(trade);
+        closePromises.push(
+          this.closePosition(account, position, price, "MANUAL").then(trade => {
+            if (trade) trades.push(trade);
+          }).catch(err => {
+            console.error(`[PaperTrading] Error closing position ${position.id}:`, err);
+          })
+        );
       }
     }
+
+    // Ждём все закрытия
+    await Promise.all(closePromises);
 
     return trades;
   }
@@ -543,6 +592,34 @@ export class PaperTradingEngine {
   // ==================== PRIVATE METHODS ====================
 
   /**
+   * Thread-safe balance lock helper
+   * Использует MemoryLock для предотвращения race conditions при обновлении баланса
+   */
+  private async withBalanceLock<T>(
+    accountId: string,
+    fn: () => Promise<T> | T
+  ): Promise<T> {
+    const memoryLock = getMemoryLock();
+    const lockKey = `balance:${accountId}`;
+    
+    const { acquired, holder } = await memoryLock.acquireWithRetry(
+      lockKey,
+      PaperTradingEngine.BALANCE_LOCK_TIMEOUT_MS,
+      { maxRetries: 3, initialDelay: 50 }
+    );
+    
+    if (!acquired) {
+      throw new Error(`Failed to acquire balance lock for account ${accountId}`);
+    }
+    
+    try {
+      return await fn();
+    } finally {
+      await memoryLock.release(lockKey, holder);
+    }
+  }
+
+  /**
    * Обновить цену позиции
    */
   private updatePositionPrice(
@@ -571,7 +648,10 @@ export class PaperTradingEngine {
         : price >= position.stopLoss;
 
       if (isSLHit) {
-        this.closePosition(account, position, position.stopLoss, "SL");
+        // Fire-and-forget с обработкой ошибок (closePosition теперь async)
+        this.closePosition(account, position, position.stopLoss, "SL").catch(err => {
+          console.error(`[PaperTrading] Error closing position ${position.id} at SL:`, err);
+        });
         return;
       }
     }
@@ -599,7 +679,10 @@ export class PaperTradingEngine {
         : price >= position.liquidationPrice;
 
       if (isLiquidated) {
-        this.closePosition(account, position, position.liquidationPrice, "LIQUIDATION");
+        // Fire-and-forget с обработкой ошибок (closePosition теперь async)
+        this.closePosition(account, position, position.liquidationPrice, "LIQUIDATION").catch(err => {
+          console.error(`[PaperTrading] Error closing position ${position.id} at liquidation:`, err);
+        });
       }
     }
   }
