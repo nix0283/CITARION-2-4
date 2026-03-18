@@ -1,0 +1,4093 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== USER MANAGEMENT ====================
+
+model User {
+  id          String  @id @default(cuid())
+  email       String  @unique
+  name        String?
+  password    String?
+  image       String?
+  currentMode String  @default("DEMO") // REAL or DEMO
+
+  // Telegram integration
+  telegramId         String?   @unique // Telegram user ID
+  telegramUsername   String? // Telegram username
+  telegramVerified   Boolean   @default(false) // Telegram account linked
+  telegramLinkCode   String?   @unique // One-time code for linking
+  telegramLinkExpiry DateTime? // Expiry time for link code
+
+  // Two-Factor Authentication (2FA)
+  twoFactorEnabled    Boolean   @default(false) // Whether 2FA is enabled
+  twoFactorSecret     String?   // Encrypted TOTP secret
+  twoFactorBackupCodes String?   // JSON array of hashed backup codes
+  twoFactorEnabledAt  DateTime? // When 2FA was enabled
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  accounts   Account[]
+  trades     Trade[]
+  botConfigs BotConfig[]
+  sessions   Session[]
+  apiKeys    ApiKey[]
+
+  classifiedSignals ClassifiedSignal[]
+  
+  // Institutional Bots
+  spectrumBots    SpectrumBot[]
+  reedBots        ReedBot[]
+  architectBots   ArchitectBot[]
+  equilibristBots EquilibristBot[]
+  kronBots        KronBot[]
+  botPerformanceSummaries BotPerformanceSummary[]
+
+  // Signal Bots
+  signalBotConfigs SignalBotConfig[]
+
+  // Notifications
+  notifications            Notification[]
+  notificationPreference   NotificationPreference?
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+}
+
+// API Keys for bot/service authentication
+model ApiKey {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Key identification
+  name        String   // Friendly name for the key
+  keyHash     String   @unique // SHA-256 hash of the key
+  keyPrefix   String   // First 10 chars for identification (ck_xxxxxxxx)
+
+  // Permissions (JSON array)
+  permissions String   @default("[\"trade:read\", \"trade:write\"]")
+
+  // Status
+  isActive    Boolean  @default(true)
+  lastUsedAt  DateTime?
+  expiresAt   DateTime?
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, isActive])
+}
+
+// ==================== ACCOUNT MANAGEMENT ====================
+
+model Account {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Account type
+  accountType String @default("DEMO") // REAL or DEMO
+
+  // Exchange configuration
+  exchangeId   String @default("binance") // binance, bybit, okx, bitget, kucoin, bingx, coinbase, huobi, hyperliquid, bitmex, blofin
+  exchangeType String @default("spot") // spot, futures, inverse
+  exchangeName String @default("Binance") // Display name
+
+  // API Keys - Legacy fields (DEPRECATED - will be migrated to encrypted storage)
+  apiKey        String?
+  apiSecret     String?
+  apiPassphrase String? // For exchanges like OKX, KuCoin that require passphrase
+  apiUid        String? // For some exchanges that require UID
+
+  // Encrypted API Credentials (NEW - AES-256-GCM encrypted JSON)
+  // JSON structure: { version, encryptedApiKey, encryptedApiSecret, encryptedPassphrase, encryptedUid }
+  encryptedApiCredentials String?
+  encryptionVersion       Int?     @default(1) // Encryption algorithm version
+
+  // Sub-account support
+  subAccount String?
+
+  // Testnet mode
+  isTestnet Boolean @default(false)
+
+  // Trading mode settings
+  hedgeMode Boolean @default(false) // false = One-Way Mode, true = Hedge Mode
+
+  // Virtual Balance (only for DEMO accounts)
+  // JSON string: {"USDT": 10000.00, "BTC": 0.5, "ETH": 2.0}
+  virtualBalance String?
+
+  // Account settings
+  isActive   Boolean   @default(true)
+  lastSyncAt DateTime?
+  lastError  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  trades            Trade[]
+  positions         Position[]
+  botConfigs        BotConfig[]
+  gridBots          GridBot[]
+  dcaBots           DcaBot[]
+  bbBots            BBBot[]
+  visionBots        VisionBot[]
+  escortRequests    EscortRequest[]
+  externalPositions ExternalPosition[]
+  pendingRequests   PendingPositionRequest[]
+
+  // Institutional Bots
+  spectrumBots    SpectrumBot[]
+  reedBots        ReedBot[]
+  architectBots   ArchitectBot[]
+  equilibristBots EquilibristBot[]
+  kronBots        KronBot[]
+
+  // Signal Bots
+  signalBotConfigs SignalBotConfig[]
+
+  @@unique([userId, exchangeId, exchangeType])
+  
+  // Paper trading
+  paperAccount PaperAccount?
+}
+
+// ==================== TRADING ====================
+
+model Trade {
+  id        String  @id @default(cuid())
+  userId    String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId String
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  // Trade identification
+  symbol    String // e.g., BTCUSDT
+  direction String // LONG or SHORT
+  status    String @default("PENDING") // PENDING, OPEN, CLOSED, CANCELLED, VIRTUAL_FILLED
+
+  // Entry information
+  entryPrice Float?
+  entryTime  DateTime?
+  amount     Float // Position size
+  leverage   Int       @default(1)
+
+  // Exit information
+  exitPrice   Float?
+  exitTime    DateTime?
+  closeReason String? // TP, SL, MANUAL, LIQUIDATION
+
+  // Risk management
+  stopLoss    Float?
+  takeProfits String? // JSON array: [{"price": 50000, "percentage": 50}, ...]
+
+  // PnL calculation
+  pnl        Float @default(0)
+  pnlPercent Float @default(0)
+  fee        Float @default(0)
+
+  // Signal source
+  signalSource String? // TELEGRAM, DISCORD, TRADINGVIEW, MANUAL
+  signalId     String?
+
+  // Demo flag
+  isDemo Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  position   Position? @relation(fields: [positionId], references: [id])
+  positionId String?   @unique
+}
+
+model Position {
+  id        String  @id @default(cuid())
+  accountId String
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  symbol    String
+  direction String // LONG or SHORT
+  status    String @default("OPEN") // OPEN, CLOSED
+
+  // Position details
+  totalAmount   Float
+  filledAmount  Float  @default(0)
+  avgEntryPrice Float
+  currentPrice  Float?
+  leverage      Int    @default(1)
+
+  // Source tracking
+  source             String  @default("PLATFORM") // PLATFORM, EXTERNAL, SIGNAL
+  exchangePositionId String? // ID позиции на бирже (для EXTERNAL)
+
+  // Escort (сопровождение) - для позиций открытых вручную на бирже
+  escortEnabled Boolean @default(false) // Включено сопровождение
+  escortStatus  String? // PENDING_CONFIRMATION, ESCORTING, IGNORED, SL_HIT, TP_HIT, TRAILING_HIT
+
+  // Risk management
+  stopLoss          Float?
+  takeProfit        Float?
+  trailingStop      String? // JSON: {"type": "PERCENT", "value": 5, "activated": false, "highestPrice": 100000}
+  trailingActivated Boolean @default(false) // Whether trailing stop is activated
+
+  // PnL
+  unrealizedPnl Float @default(0)
+  realizedPnl   Float @default(0)
+
+  // Funding tracking
+  totalFundingPaid     Float     @default(0) // Total funding paid (positive = paid)
+  totalFundingReceived Float     @default(0) // Total funding received (positive = received)
+  lastFundingTime      DateTime? // Last funding settlement time
+
+  // Fees
+  openFee  Float @default(0)
+  closeFee Float @default(0)
+
+  // Highest price for trailing stop
+  highestPrice Float? // Highest price reached (for trailing stop)
+  lowestPrice  Float? // Lowest price reached (for trailing stop SHORT)
+
+  isDemo      Boolean   @default(true)
+  closedAt    DateTime?
+  closeReason String? // TP, SL, MANUAL, TRAILING, EXTERNAL_CLOSE
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  trades          Trade[]
+  fundingPayments FundingPayment[]
+  Signal          Signal? // Back-reference to the signal that created this position
+  escortRequest   EscortRequest?
+
+  @@index([source, escortStatus])
+  @@index([accountId, status])
+}
+
+// ==================== ESCORT REQUEST ====================
+// Запросы на сопровождение позиций, открытых вручную на бирже
+
+model EscortRequest {
+  id        String  @id @default(cuid())
+  accountId String
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  // Position info
+  symbol     String
+  direction  String // LONG or SHORT
+  size       Float
+  entryPrice Float
+  leverage   Int    @default(1)
+
+  // Exchange info
+  exchange           String // binance, bybit, okx...
+  marketType         String // spot or futures
+  exchangePositionId String? // ID позиции на бирже
+
+  // Status
+  status String @default("PENDING") // PENDING, ACCEPTED, REJECTED, TIMEOUT
+
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  respondedAt DateTime?
+
+  // Relation to Position
+  positionId String?   @unique
+  position   Position? @relation(fields: [positionId], references: [id])
+
+  @@index([accountId, status])
+  @@index([status, createdAt])
+}
+
+// ==================== SIGNAL ID COUNTER ====================
+
+model SignalIdCounter {
+  id        String   @id @default("signal_counter")
+  lastId    Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+// ==================== SIGNAL PARSING ====================
+
+model Signal {
+  id     String  @id @default(cuid())
+  userId String?
+  // user          User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Sequential signal ID (Cornix-style)
+  signalId Int @unique
+
+  // Source information
+  source        String // TELEGRAM, DISCORD, TRADINGVIEW, MANUAL, APP
+  sourceChannel String?
+  sourceMessage String? // Original message text
+
+  // Parsed signal data
+  symbol     String
+  direction  String // LONG or SHORT
+  action     String // BUY, SELL, CLOSE
+  marketType String @default("FUTURES") // SPOT or FUTURES
+
+  // Entry prices (can be range or multiple)
+  entryPrices  String? // JSON array: [50000, 49500, 49000]
+  entryZone    String? // JSON: {"min": 50000, "max": 51000}
+  entryWeights String? // JSON array for DCA: [50, 30, 20]
+
+  // Exit targets
+  takeProfits String? // JSON array: [{"price": 52000, "percentage": 30}, ...]
+  stopLoss    Float?
+
+  // Additional info
+  leverage     Int    @default(1)
+  leverageType String @default("ISOLATED") // ISOLATED or CROSS
+  signalType   String @default("REGULAR") // REGULAR or BREAKOUT
+
+  // Trailing config
+  trailingConfig String? // JSON: {"entry": {...}, "takeProfit": {...}, "stop": {...}}
+
+  // Risk management
+  amountPerTrade Float?
+  riskPercentage Float?
+
+  // Target exchanges
+  exchanges String? // JSON array: ["Binance", "Bybit"]
+
+  // Processing status
+  status       String    @default("PENDING") // PENDING, ACTIVE, FILLED, CLOSED, CANCELLED, FAILED, IGNORED
+  errorMessage String?
+  processedAt  DateTime?
+  closedAt     DateTime?
+  closeReason  String? // TP, SL, MANUAL, SIGNAL
+
+  // Execution result
+  executedTrades String? // JSON array of trade IDs
+
+  // Position reference
+  positionId String?   @unique
+  position   Position? @relation(fields: [positionId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([signalId])
+  @@index([symbol, marketType, status])
+}
+
+// ==================== PROCESSED SIGNAL (DEDUPLICATION) ====================
+// Tracks processed signals for double-entry protection
+
+model ProcessedSignalRecord {
+  id String @id @default(cuid())
+
+  // Signal fingerprint for deduplication
+  signalHash   String @unique // SHA-256 hash of canonical signal
+  symbol       String
+  direction    String // LONG or SHORT
+  entryPrices  String // JSON array: [50000, 49500]
+  signalSource String? // TELEGRAM, DISCORD, TRADINGVIEW, MANUAL
+
+  // Processing result
+  status     String // EXECUTED, IGNORED, FAILED, DUPLICATE
+  positionId String?
+  tradeId    String?
+  signalId   Int? // Reference to Signal.signalId
+
+  // Timing
+  processedAt DateTime  @default(now())
+  expiresAt   DateTime // TTL expiry time
+
+  // Additional context
+  rawTextHash String? // Hash of original message text
+  metadata    String? // JSON: additional processing info
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([signalHash])
+  @@index([symbol, direction, processedAt])
+  @@index([expiresAt])
+}
+
+// ==================== BOT CONFIGURATION ====================
+
+model BotConfig {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId String?
+  account   Account? @relation(fields: [accountId], references: [id])
+
+  name        String
+  description String?
+  isActive    Boolean @default(false)
+
+  // ==================== EXCHANGE SETTINGS ====================
+  exchangeId   String @default("binance")
+  exchangeType String @default("futures") // spot, futures, inverse
+
+  // ==================== GENERAL SETTINGS ====================
+  // Amount per Trade
+  tradeAmount    Float   @default(100) // Amount value (USDT or %)
+  amountType     String  @default("FIXED") // FIXED or PERCENTAGE
+  amountOverride Boolean @default(false) // Use personal setting over signal
+
+  // Close Trade on TP/SL before Entry
+  closeOnTPSLBeforeEntry Boolean @default(true)
+
+  // ==================== FIRST ENTRY AS MARKET ====================
+  // Enhanced First Entry Grace (Cornix-compatible)
+  // Helps not to miss trades by expanding the first entry price range
+  firstEntryAsMarketEnabled   Boolean @default(false)
+  firstEntryAsMarketCap      Float   @default(1) // Maximum price cap % (0.05-20)
+  firstEntryAsMarketActivate String  @default("ENTRY_PRICE_REACHED") // ENTRY_PRICE_REACHED or IMMEDIATELY
+
+  // ==================== TRAILING STOP SETTINGS (Cornix-compatible) ====================
+  // 5 Types: BREAKEVEN, MOVING_TARGET, MOVING_2_TARGET, PERCENT_BELOW_TRIGGERS, PERCENT_BELOW_HIGHEST
+  trailingEnabled      Boolean @default(false)
+  trailingType         String  @default("BREAKEVEN") // BREAKEVEN, MOVING_TARGET, MOVING_2_TARGET, PERCENT_BELOW_TRIGGERS, PERCENT_BELOW_HIGHEST
+
+  // Trigger settings - when to activate trailing
+  trailingTriggerType  String  @default("TARGET_REACHED") // TARGET_REACHED, PERCENT_ABOVE_ENTRY
+  trailingTriggerValue Float?  // Target # (1-10) or percentage for PERCENT_ABOVE_ENTRY
+
+  // Trailing parameters
+  trailingPercent      Float?  // % distance for trailing (for PERCENT_BELOW_TRIGGERS, PERCENT_BELOW_HIGHEST)
+
+  // Runtime state (updated during execution)
+  trailingActivated    Boolean @default(false) // Whether trailing is currently active
+  trailingHighestPrice Float?  // Highest price reached (for PERCENT_BELOW_HIGHEST)
+
+  // ==================== ENTRY STRATEGY ====================
+  entryStrategy    String  @default("EVENLY_DIVIDED") // EVENLY_DIVIDED, CUSTOM_RATIOS, DECREASING_EXP, INCREASING_EXP, DCA
+  entryWeights     String? // JSON: [50, 30, 20] for custom ratios
+  entryZoneTargets Int     @default(1) // Number of targets in entry zone (1-10)
+
+  // DCA Entry Settings (Cornix-compatible)
+  dcaFirstEntryPercent Float?  // % of total for first entry (null = use same as others)
+  dcaAmountScale       Float   @default(1) // Multiplier between orders (e.g., 2 = double each order)
+  dcaPriceDiff         Float   @default(1) // % difference between 1st and 2nd order
+  dcaPriceScale        Float   @default(1) // Multiplier for price diff from 2nd order onwards
+  dcaMaxPriceDiff      Float   @default(10) // Max % distance from first to last order
+
+  // ==================== TAKE-PROFIT STRATEGY ====================
+  // 9 Cornix-compatible strategies: EVENLY_DIVIDED, ONE_TARGET, TWO_TARGETS, THREE_TARGETS, 
+  // FIFTY_ON_FIRST, DECREASING_EXP, INCREASING_EXP, SKIP_FIRST, CUSTOM_RATIOS
+  tpStrategy     String  @default("EVENLY_DIVIDED") 
+  tpTargetCount  Int     @default(3) // Number of TP targets (1-10)
+  tpCustomRatios String? // JSON: [30, 40, 30] custom percentages
+
+  // Take Profit Grace (Cornix-compatible)
+  tpGraceEnabled Boolean @default(false) // Enable TP Grace for low liquidity
+  tpGraceMaxCap  Float   @default(0.5) // Maximum price cap % for retries
+
+  // ==================== STOP-LOSS SETTINGS ====================
+  defaultStopLoss Float? // Percentage (e.g., 15 = 15%), null = disabled
+  slTimeout       Int    @default(0) // Seconds before SL triggers (0 = immediate)
+  slTimeoutUnit   String @default("SECONDS") // SECONDS, MINUTES, HOURS
+  slOrderType     String @default("MARKET") // MARKET or LIMIT
+
+  // ==================== MARGIN SETTINGS ====================
+  leverage         Int     @default(1)
+  leverageOverride Boolean @default(false) // Use personal leverage over signal
+  hedgeMode        Boolean @default(false) // false = One-Way, true = Hedge Mode
+  marginMode       String  @default("ISOLATED") // ISOLATED or CROSSED
+
+  // ==================== AUTO-TRADING FILTERS ====================
+  maxOpenTrades      Int     @default(5)
+  minTradeInterval   Int     @default(5) // Minutes between trades on same pair
+  allowedSymbols     String? // JSON array: ["BTCUSDT", "ETHUSDT"]
+  blacklistedSymbols String? // JSON array of blocked pairs
+
+  // ==================== SIGNAL SETTINGS ====================
+  signalSources          String? // JSON array: ["TELEGRAM", "DISCORD", "TRADINGVIEW"]
+  ignoreSignalsWithoutSL Boolean @default(false)
+  ignoreSignalsWithoutTP Boolean @default(false)
+  minRiskRewardRatio     Float? // Minimum R:R ratio to execute
+
+  // ==================== AUTO-EXECUTE SETTINGS ====================
+  autoExecuteEnabled              Boolean @default(false) // Auto-execute signals from TradingView/Telegram
+  autoExecuteSources              String? // JSON array: ["TRADINGVIEW", "TELEGRAM"] - which sources can auto-execute
+  autoExecuteRequiresConfirmation Boolean @default(true) // Require confirmation before execution
+
+  // ==================== FEE SETTINGS (Customizable) ====================
+  // Spot trading fees (decimal: 0.001 = 0.1%)
+  spotMakerFee Float @default(0.001) // Maker fee for spot orders
+  spotTakerFee Float @default(0.001) // Taker fee for spot orders
+
+  // Futures trading fees (decimal: 0.0002 = 0.02%)
+  futuresMakerFee Float @default(0.0002) // Maker fee for futures orders
+  futuresTakerFee Float @default(0.0004) // Taker fee for futures orders
+
+  // Slippage for market orders (decimal: 0.0005 = 0.05%)
+  slippagePercent Float @default(0.0005) // Default slippage for demo trading
+
+  // Use custom fees or exchange defaults
+  useCustomFees Boolean @default(false) // Override exchange defaults
+
+  // ==================== NOTIFICATIONS ====================
+  notifyOnEntry     Boolean @default(true)
+  notifyOnExit      Boolean @default(true)
+  notifyOnSL        Boolean @default(true)
+  notifyOnTP        Boolean @default(true)
+  notifyOnError     Boolean @default(true)
+  notifyOnNewSignal Boolean @default(true)
+
+  // ==================== DIRECTION FILTER (Cornix-compatible) ====================
+  // Filter signals by direction
+  directionFilter String @default("BOTH") // LONG, SHORT, BOTH
+
+  // ==================== TRAILING ENTRY (Cornix-compatible) ====================
+  // Trailing buy - trails price before entry
+  trailingEntryEnabled         Boolean @default(false)
+  trailingEntryPercent         Float   @default(1) // Trail behind price by this %
+  trailingEntryActivateDist    Float   @default(0.5) // Activate when price within this % of entry
+  trailingEntryOnlyIfNotInGrp  Boolean @default(false) // Only use if not defined by signal
+
+  // ==================== TRAILING TAKE-PROFIT (Cornix-compatible) ====================
+  // Trailing sell - trails price after TP reached
+  trailingTPEnabled         Boolean @default(false)
+  trailingTPPercent        Float   @default(1) // Trail TP behind price by this %
+  trailingTPActivateAfterTP Int    @default(1) // Activate after Nth TP filled
+  trailingTPOnlyIfNotInGrp  Boolean @default(false)
+
+  // ==================== MOVING TAKE-PROFIT (Cornix-compatible) ====================
+  // Dynamic TP adjustment based on entry baseline
+  movingTPEnabled        Boolean @default(false)
+  movingTPBaseline       String  @default("AVERAGE_ENTRIES") // AVERAGE_ENTRIES, FIRST_ENTRY
+  movingTPOnlyIfNotInGrp Boolean @default(false)
+
+  // ==================== LIMIT PRICE REDUCTION (Cornix-compatible) ====================
+  // Reduce limit order price for better fill chance
+  limitPriceReductionEnabled Boolean @default(false)
+  limitPriceReductionPercent Float   @default(0.1) // Max % to reduce price
+
+  // ==================== OPERATION HOURS (Cornix-compatible) ====================
+  // Restrict trading to specific hours
+  operationHoursEnabled Boolean @default(false)
+  operationHoursStart   Int     @default(0) // Start hour (0-23)
+  operationHoursEnd     Int     @default(24) // End hour (0-24)
+  operationHoursDays    String  @default("[1,2,3,4,5,6,7]") // Days of week (1=Mon, 7=Sun)
+
+  // ==================== SIGNAL BEHAVIOR (Cornix-compatible) ====================
+  // Behavior when signal is cancelled/edited
+  onSignalCancel  String @default("CLOSE") // CLOSE, KEEP, IGNORE
+  onSignalEdit    String @default("UPDATE") // UPDATE, KEEP, IGNORE
+  onlyUseIfNotDef Boolean @default(false) // Only use config if not defined in signal
+
+  // ==================== ADVANCED RISK MANAGEMENT (Cornix-compatible) ====================
+  
+  // 1. Stop Loss Leverage Adjustments - reduce leverage when SL is hit
+  slLeverageAdjustEnabled  Boolean @default(false) // Enable leverage reduction on SL
+  slLeverageAdjustPercent  Float   @default(50) // % to reduce leverage (e.g., 50 = half)
+  slLeverageAdjustMin      Int     @default(1) // Minimum leverage after adjustment
+  
+  // 2. Simultaneous Trades Per Symbol - limit concurrent trades per trading pair
+  maxTradesPerSymbol Int @default(1) // Max concurrent trades per symbol (1-10)
+  
+  // 3. Min Symbol Price (USD) - filter low-priced assets
+  minSymbolPrice Float? // Minimum price in USD (null = disabled)
+  
+  // 4. Min Symbol 24H Volume (USD) - filter low-volume assets
+  minSymbolVolume Float? // Minimum 24h volume in USD (null = disabled)
+  
+  // 5. Max Concurrent Amount (USD) - total exposure limit
+  maxConcurrentAmount Float? // Maximum total position value in USD (null = unlimited)
+  
+  // 6. Auto-Cancel Trade Timeout - cancel unfilled orders after timeout
+  autoCancelTimeout      Int     @default(0) // Seconds before auto-cancel (0 = disabled)
+  autoCancelTimeoutUnit  String  @default("MINUTES") // SECONDS, MINUTES, HOURS
+  
+  // 7. Alternative USD Pairs - use alternative stablecoin pairs
+  alternativeUsdPairs    String  @default("[]") // JSON: ["USDC", "BUSD", "USD"] for fallback
+  useAlternativePairs    Boolean @default(false) // Enable alternative pair matching
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ==================== SIGNAL BOT CONFIGURATION ====================
+// Signal Bot - follows external signals from Telegram, TradingView, Chat
+
+model SignalBotConfig {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId String?
+  account   Account? @relation(fields: [accountId], references: [id])
+
+  name        String
+  description String?
+  isActive    Boolean @default(false)
+
+  // ==================== SIGNAL SOURCES ====================
+  // Telegram integration
+  telegramEnabled    Boolean @default(false)
+  telegramChatIds    String  @default("[]") // JSON: ["chat_id_1", "chat_id_2"]
+  telegramKeywords   String  @default("[]") // JSON: ["buy", "long", "entry"]
+  
+  // TradingView webhook
+  tradingViewEnabled Boolean @default(false)
+  tradingViewSecret  String? // Webhook secret for verification
+  
+  // Built-in chat
+  chatEnabled Boolean @default(false)
+  chatRoomIds String  @default("[]") // JSON: ["room_id_1"]
+  
+  // ==================== SIGNAL FILTERING ====================
+  // Symbol filters
+  allowedSymbols     String? // JSON: ["BTCUSDT", "ETHUSDT"]
+  blockedSymbols     String  @default("[]")
+  
+  // Direction filter
+  directionFilter String @default("BOTH") // LONG, SHORT, BOTH
+  
+  // Risk filters
+  minRiskReward    Float?  // Minimum R:R ratio
+  maxRiskPercent   Float   @default(5) // Max risk per trade (%)
+  requireSL        Boolean @default(true) // Require stop loss
+  requireTP        Boolean @default(true) // Require take profit
+  
+  // Entry filters
+  maxEntryDistance Float? // Max % distance from entry price
+  
+  // ==================== EXECUTION SETTINGS ====================
+  // Position sizing
+  positionSizeType  String  @default("FIXED") // FIXED, PERCENT, RISK_BASED
+  positionSizeValue Float   @default(100) // USDT or % of balance
+  
+  // Leverage
+  maxLeverage   Int     @default(10)
+  defaultLeverage Int   @default(5)
+  leverageMode  String  @default("ISOLATED") // ISOLATED, CROSS
+  
+  // Stop Loss / Take Profit
+  defaultSLPercent Float? // Default SL % if not in signal
+  defaultTPPercent Float? // Default TP % if not in signal
+  tpStrategy       String  @default("EVENLY") // EVENLY, CUSTOM
+  
+  // ==================== ADVANCED RISK MANAGEMENT ====================
+  // Simultaneous trades
+  maxOpenTrades     Int @default(5)
+  maxTradesPerSymbol Int @default(1)
+  
+  // Exposure limits
+  maxConcurrentAmount Float? // Max total position value in USDT
+  minSymbolPrice      Float? // Minimum symbol price
+  minSymbolVolume     Float? // Minimum 24h volume
+  
+  // Auto-cancel
+  autoCancelTimeout Int    @default(30) // Minutes before auto-cancel
+  slTimeoutEnabled  Boolean @default(false)
+  slTimeoutMinutes  Int     @default(0)
+  
+  // SL Leverage adjustment
+  slLeverageAdjustEnabled Boolean @default(false)
+  slLeverageAdjustPercent Float   @default(50)
+  
+  // ==================== TIMING SETTINGS ====================
+  // Operation hours
+  operationHoursEnabled Boolean @default(false)
+  operationHoursStart   Int     @default(0) // Hour 0-23
+  operationHoursEnd     Int     @default(24)
+  operationHoursDays    String  @default("[1,2,3,4,5,6,7]") // Days of week
+  
+  // Cooldown
+  cooldownBetweenTrades Int @default(5) // Minutes
+  
+  // ==================== NOTIFICATION SETTINGS ====================
+  notifyOnSignal   Boolean @default(true)
+  notifyOnEntry    Boolean @default(true)
+  notifyOnExit     Boolean @default(true)
+  notifyOnError    Boolean @default(true)
+  
+  // ==================== STATISTICS ====================
+  totalSignalsReceived Int @default(0)
+  totalSignalsExecuted Int @default(0)
+  totalSignalsFiltered Int @default(0)
+  totalPnL            Float @default(0)
+  winRate             Float @default(0)
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  lastSignalAt DateTime?
+
+  signals SignalRecord[]
+}
+
+// ==================== SIGNAL RECORD ====================
+// Tracks all received and processed signals
+
+model SignalRecord {
+  id             String @id @default(cuid())
+  signalBotId    String
+  signalBot      SignalBotConfig @relation(fields: [signalBotId], references: [id], onDelete: Cascade)
+  
+  // Signal source
+  source         String // TELEGRAM, TRADINGVIEW, CHAT, MANUAL
+  sourceChatId   String?
+  sourceMessageId String?
+  
+  // Original signal data
+  rawMessage     String // Original message text
+  parsedSignal   String // JSON: ParsedSignal object
+  
+  // Processing status
+  status         String @default("PENDING") // PENDING, PROCESSING, EXECUTED, FILTERED, FAILED, CANCELLED
+  filterReason   String? // Why signal was filtered
+  errorMessage   String?
+  
+  // Execution details
+  executedAt     DateTime?
+  positionId     String?
+  tradeIds       String? // JSON: array of trade IDs
+  
+  // Result
+  pnl            Float?
+  pnlPercent     Float?
+  
+  // Timestamps
+  receivedAt     DateTime @default(now())
+  processedAt    DateTime?
+  
+  @@index([signalBotId, status])
+  @@index([signalBotId, receivedAt])
+  @@index([source, status])
+}
+
+// ==================== MARKET DATA CACHE ====================
+
+model MarketPrice {
+  id       String @id @default(cuid())
+  symbol   String @unique
+  exchange String @default("BINANCE")
+
+  price              Float
+  bidPrice           Float?
+  askPrice           Float?
+  high24h            Float?
+  low24h             Float?
+  volume24h          Float?
+  priceChangePercent Float?
+
+  lastUpdate DateTime @default(now())
+}
+
+// ==================== SYSTEM LOGS ====================
+
+model SystemLog {
+  id       String @id @default(cuid())
+  level    String // INFO, WARNING, ERROR
+  category String // TRADE, SIGNAL, API, SYSTEM
+
+  message String
+  details String? // JSON for additional data
+
+  userId  String?
+  tradeId String?
+
+  createdAt DateTime @default(now())
+}
+
+// ==================== TRADINGVIEW WEBHOOK ====================
+
+model TradingViewWebhookLog {
+  id String @id @default(cuid())
+
+  // Raw webhook data
+  rawPayload  String // Original payload received
+  contentType String? // Content-Type header
+
+  // Parsed signal data
+  symbol      String?
+  action      String? // BUY, SELL, CLOSE
+  direction   String? // LONG, SHORT
+  price       Float?
+  stopLoss    Float?
+  takeProfit  Float?
+  takeProfits String? // JSON array
+  leverage    Int?
+
+  // Processing status
+  status     String  @default("RECEIVED") // RECEIVED, PARSED, EXECUTED, FAILED
+  parseError String?
+  confidence Float? // 0-1 parsing confidence
+
+  // Execution result
+  tradeId      String?
+  errorMessage String?
+
+  // Source info
+  ipAddress String?
+  userAgent String?
+
+  // User association (optional - for API key auth)
+  userId String?
+
+  createdAt   DateTime  @default(now())
+  processedAt DateTime?
+}
+
+// ==================== FUNDING RATE DATA ====================
+
+model FundingRateHistory {
+  id String @id @default(cuid())
+
+  symbol   String
+  exchange String @default("binance")
+
+  // Funding data
+  fundingRate Float // Decimal: 0.0001 = 0.01%
+  fundingTime DateTime // Time of funding settlement
+  markPrice   Float?
+  indexPrice  Float?
+
+  createdAt DateTime @default(now())
+
+  @@index([symbol, exchange, fundingTime])
+}
+
+model FundingPayment {
+  id         String   @id @default(cuid())
+  positionId String
+  position   Position @relation(fields: [positionId], references: [id], onDelete: Cascade)
+
+  // Funding details
+  symbol      String
+  direction   String // LONG or SHORT
+  quantity    Float // Position size at funding time
+  fundingRate Float // Funding rate at settlement
+  payment     Float // Positive = received, Negative = paid
+
+  // Timestamps
+  fundingTime DateTime // When funding was settled
+  createdAt   DateTime @default(now())
+
+  @@index([positionId])
+  @@index([symbol, fundingTime])
+}
+
+// ==================== PNL HISTORY (EQUITY CURVE) ====================
+
+model PnLHistory {
+  id     String @id @default(cuid())
+  userId String
+
+  // Time period
+  timestamp DateTime @default(now())
+
+  // Account type
+  isDemo Boolean @default(true)
+
+  // Balance snapshot
+  balance Float // Total balance at timestamp
+  equity  Float // Balance + unrealized PnL
+
+  // PnL components
+  realizedPnL   Float @default(0) // Closed trades PnL
+  unrealizedPnL Float @default(0) // Open positions PnL
+  fundingPnL    Float @default(0) // Funding received/paid
+  feesPaid      Float @default(0) // Total fees paid
+
+  // Trade stats
+  tradesCount Int @default(0) // Number of trades
+  winsCount   Int @default(0) // Winning trades
+  lossesCount Int @default(0) // Losing trades
+
+  createdAt DateTime @default(now())
+
+  @@index([userId, isDemo, timestamp])
+}
+
+// ==================== GRID BOT ====================
+
+model GridBot {
+  id        String  @id @default(cuid())
+  userId    String
+  accountId String
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  name        String
+  description String?
+  isActive    Boolean @default(false)
+
+  // Trading pair
+  symbol     String // e.g., BTCUSDT
+  exchangeId String @default("binance")
+  direction  String @default("LONG") // LONG or SHORT
+
+  // Grid settings
+  gridType  String @default("ARITHMETIC") // ARITHMETIC or GEOMETRIC
+  gridCount Int    @default(10) // Number of grid levels (2-100)
+
+  // Price range
+  upperPrice Float // Upper price boundary
+  lowerPrice Float // Lower price boundary
+
+  // Investment
+  totalInvestment Float // Total USDT to invest
+  perGridAmount   Float? // Amount per grid (auto-calculated if null)
+
+  // Leverage (for futures)
+  leverage   Int    @default(1)
+  marginMode String @default("ISOLATED") // ISOLATED or CROSSED
+
+  // Take Profit / Stop Loss
+  takeProfit Float? // Price to close all positions
+  stopLoss   Float? // Price to stop loss
+
+  // Trigger settings
+  triggerPrice Float? // Price to activate the bot (null = immediate)
+  triggerType  String? // ABOVE or BELOW
+
+  // Grid levels state
+  levels String? // JSON array of grid levels with status
+
+  // Status tracking
+  status    String    @default("STOPPED") // STOPPED, RUNNING, PAUSED, COMPLETED, STOPPED_LOSS
+  startedAt DateTime?
+  stoppedAt DateTime?
+
+  // Performance
+  totalProfit Float @default(0)
+  totalTrades Int   @default(0)
+  realizedPnL Float @default(0)
+
+  // Adaptive Grid Settings
+  adaptiveEnabled    Boolean @default(false)
+  baseAtr            Float?
+  rebalanceThreshold Float   @default(0.05) // 5%
+  trailingGrid       Boolean @default(false)
+
+  // Dynamic Adjustment Settings (Task 5)
+  dynamicAdjustmentEnabled Boolean   @default(false) // Enable real-time grid adjustment
+  adjustmentInterval       Int        @default(60000) // Minimum interval between adjustments (ms)
+  maxAdjustmentThreshold   Float      @default(0.05) // Max price movement threshold before adjustment (5%)
+  lastAdjustmentAt         DateTime? // Last time grid was adjusted
+  adjustmentHistory        String?    // JSON array of adjustment history
+  currentGridUpper         Float?    // Current upper price (may differ from original after adjustments)
+  currentGridLower         Float?    // Current lower price (may differ from original after adjustments)
+  adjustmentPaused         Boolean   @default(false) // Is dynamic adjustment currently paused?
+  adjustmentPauseReason    String?   // Reason for pausing adjustment
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  gridOrders GridOrder[]
+
+  @@index([userId, isActive])
+  @@index([symbol, exchangeId, isActive])
+}
+
+model GridOrder {
+  id        String  @id @default(cuid())
+  gridBotId String
+  gridBot   GridBot @relation(fields: [gridBotId], references: [id], onDelete: Cascade)
+
+  // Order details
+  gridLevel Int // Grid level (1 to gridCount)
+  price     Float // Price for this grid level
+
+  // Order type
+  side   String // BUY or SELL
+  status String @default("PENDING") // PENDING, OPEN, FILLED, CANCELLED
+
+  // Amount
+  amount Float // Amount to buy/sell
+  filled Float @default(0) // Filled amount
+
+  // Exchange order ID
+  exchangeOrderId String?
+
+  // Timestamps
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  filledAt  DateTime?
+
+  @@index([gridBotId, status])
+  @@index([gridBotId, gridLevel])
+}
+
+// ==================== DCA BOT ====================
+
+model DcaBot {
+  id        String  @id @default(cuid())
+  userId    String
+  accountId String
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  name        String
+  description String?
+  isActive    Boolean @default(false)
+
+  // Trading pair
+  symbol     String // e.g., BTCUSDT
+  exchangeId String @default("binance")
+
+  // DCA settings
+  direction String @default("LONG") // LONG or SHORT
+
+  // Entry settings
+  entryType  String @default("MARKET") // MARKET or LIMIT
+  entryPrice Float? // Entry price for LIMIT orders
+  baseAmount Float // Base amount for first entry (USDT)
+
+  // DCA levels
+  dcaLevels     Int   @default(5) // Number of DCA levels (1-20)
+  dcaPercent    Float @default(5) // Price drop % for each DCA level
+  dcaMultiplier Float @default(1.5) // Amount multiplier for each DCA level
+
+  // Alternative: Custom DCA levels (JSON)
+  dcaCustomLevels String? // JSON: [{"priceDrop": 5, "amountMult": 1.5}, ...]
+
+  // Take Profit
+  tpType     String  @default("PERCENT") // PERCENT or PRICE
+  tpValue    Float   @default(10) // TP percentage or price
+  tpSellBase Boolean @default(false) // Sell only base currency (keep profit)
+
+  // Stop Loss
+  slEnabled Boolean @default(false)
+  slType    String  @default("PERCENT") // PERCENT or PRICE
+  slValue   Float? // SL percentage or price
+
+  // Leverage (for futures)
+  leverage   Int    @default(1)
+  marginMode String @default("ISOLATED") // ISOLATED or CROSSED
+
+  // Trailing
+  trailingEnabled Boolean @default(false)
+  trailingPercent Float? // Trailing stop percentage
+
+  // Status tracking
+  status    String    @default("STOPPED") // STOPPED, RUNNING, PAUSED, COMPLETED
+  startedAt DateTime?
+  stoppedAt DateTime?
+
+  // Current position
+  totalInvested Float  @default(0)
+  totalAmount   Float  @default(0) // Total coins purchased
+  avgEntryPrice Float?
+  currentLevel  Int    @default(0) // Current DCA level reached
+
+  // Performance
+  realizedPnL Float @default(0)
+  totalTrades Int   @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  dcaOrders DcaOrder[]
+
+  @@index([userId, isActive])
+  @@index([symbol, exchangeId, isActive])
+}
+
+model DcaOrder {
+  id       String @id @default(cuid())
+  dcaBotId String
+  dcaBot   DcaBot @relation(fields: [dcaBotId], references: [id], onDelete: Cascade)
+
+  // Order details
+  dcaLevel Int // DCA level (0 = initial, 1-N = DCA levels)
+  price    Float? // Price for this order
+
+  // Order type
+  side      String // BUY or SELL
+  orderType String @default("MARKET") // MARKET or LIMIT
+  status    String @default("PENDING") // PENDING, OPEN, FILLED, CANCELLED
+
+  // Amount
+  amount   Float // Amount in USDT
+  quantity Float @default(0) // Quantity of coins
+  filled   Float @default(0) // Filled amount
+
+  // Exchange order ID
+  exchangeOrderId String?
+
+  // Timestamps
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  filledAt  DateTime?
+
+  @@index([dcaBotId, status])
+  @@index([dcaBotId, dcaLevel])
+}
+
+// ==================== BB BOT (Bollinger Bands Bot) ====================
+// Event-based trading bot using Double Bollinger Bands, Slow Stochastic, and Moving Averages
+
+model BBBot {
+  id        String  @id @default(cuid())
+  userId    String
+  accountId String
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  name        String
+  description String?
+  isActive    Boolean @default(false)
+
+  // Trading pair
+  symbol     String // e.g., BTCUSDT
+  exchangeId String @default("binance")
+
+  // Market type - SPOT or FUTURES
+  // For SPOT: direction is always "LONG" (buy then sell)
+  // For FUTURES: can be LONG, SHORT, or BOTH
+  marketType String @default("FUTURES") // SPOT or FUTURES
+
+  // Timeframe settings (up to 3 timeframes)
+  // JSON array: ["5m", "15m", "1h"]
+  timeframes String @default("[\"15m\"]")
+
+  // Position settings
+  direction   String @default("BOTH") // LONG, SHORT, BOTH (for FUTURES) or LONG (for SPOT)
+  tradeAmount Float  @default(100) // Amount per trade in USDT
+  leverage    Int    @default(1)
+  marginMode  String @default("ISOLATED") // ISOLATED or CROSSED
+
+  // Risk management
+  stopLoss     Float? // Stop loss percentage
+  takeProfit   Float? // Take profit percentage
+  trailingStop Float? // Trailing stop percentage
+
+  // Manual mode - launch with specific entry and targets
+  isManualMode     Boolean @default(false)
+  manualEntryPrice Float? // Entry price for manual launch
+  manualTargets    String? // JSON array: [{"price": 50000, "percentage": 50}, ...]
+  manualStopLoss   Float? // Stop loss price for manual mode
+
+  // Status tracking
+  status    String    @default("STOPPED") // STOPPED, RUNNING, PAUSED
+  startedAt DateTime?
+  stoppedAt DateTime?
+
+  // Performance
+  totalProfit Float @default(0)
+  totalTrades Int   @default(0)
+  winTrades   Int   @default(0)
+  lossTrades  Int   @default(0)
+  realizedPnL Float @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  timeframeConfigs BBotTimeframeConfig[]
+  bbSignals        BBSignal[]
+
+  @@index([userId, isActive])
+  @@index([symbol, exchangeId, isActive])
+  @@index([symbol, marketType, direction, isActive]) // For checking limits
+}
+
+// BB Bot Timeframe Configuration
+// Each timeframe has its own indicator settings
+model BBotTimeframeConfig {
+  id      String @id @default(cuid())
+  bbBotId String
+  bbBot   BBBot  @relation(fields: [bbBotId], references: [id], onDelete: Cascade)
+
+  // Timeframe
+  timeframe String // 1m, 5m, 15m, 30m, 1h, 4h, 1d
+
+  // ========== Double Bollinger Bands Settings ==========
+  bbEnabled Boolean @default(true)
+
+  // Inner Bollinger Bands (default: 20, 1)
+  bbInnerPeriod    Int   @default(20)
+  bbInnerDeviation Float @default(1.0)
+
+  // Outer Bollinger Bands (default: 20, 2)
+  bbOuterPeriod    Int   @default(20)
+  bbOuterDeviation Float @default(2.0)
+
+  // Bollinger Bands source
+  bbSource String @default("close") // close, open, high, low, hl2, hlc3
+
+  // ========== Slow Stochastic Settings ==========
+  stochEnabled    Boolean @default(true)
+  stochKPeriod    Int     @default(14)
+  stochDPeriod    Int     @default(3)
+  stochSlowing    Int     @default(3)
+  stochOverbought Int     @default(80)
+  stochOversold   Int     @default(20)
+
+  // ========== Moving Averages Settings ==========
+  // EMA Settings
+  emaEnabled Boolean @default(false)
+  emaPeriod  Int     @default(20)
+  emaSource  String  @default("close")
+
+  // SMA Settings
+  smaEnabled Boolean @default(false)
+  smaPeriod  Int     @default(50)
+  smaSource  String  @default("close")
+
+  // SMMA (Smoothed MA) Settings
+  smmaEnabled Boolean @default(false)
+  smmaPeriod  Int     @default(20)
+  smmaSource  String  @default("close")
+
+  // ========== Indicator Values Cache (updated in real-time) ==========
+  // JSON objects storing last calculated values
+  bbValues    String? // {"innerUpper": 100, "innerMiddle": 95, "innerLower": 90, ...}
+  stochValues String? // {"k": 75.5, "d": 72.3}
+  maValues    String? // {"ema": 95.5, "sma": 94.2, "smma": 95.0}
+
+  lastUpdate DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([bbBotId, timeframe])
+  @@index([bbBotId, timeframe])
+}
+
+// BB Bot Signal History
+// Stores all signals generated by the BB Bot for visualization and analysis
+model BBSignal {
+  id      String @id @default(cuid())
+  bbBotId String
+  bbBot   BBBot  @relation(fields: [bbBotId], references: [id], onDelete: Cascade)
+
+  symbol    String
+  timeframe String
+  type      String // LONG, SHORT, CLOSE
+  price     Float
+  timestamp DateTime
+
+  // Indicator values
+  bbUpper  Float
+  bbLower  Float
+  bbMiddle Float
+  stochK   Float
+  stochD   Float
+
+  reason String?
+
+  executed   Boolean @default(false)
+  positionId String?
+
+  createdAt DateTime @default(now())
+
+  @@index([bbBotId, timestamp])
+}
+
+// ==================== OHLCV CANDLE DATA ====================
+// Historical candlestick data stored locally for analysis and backtesting
+// Designed for future migration to TimescaleDB/ClickHouse
+
+model OhlcvCandle {
+  id String @id @default(cuid())
+
+  // Identification
+  symbol     String // e.g., BTCUSDT
+  exchange   String @default("binance") // binance, bybit, okx, etc.
+  marketType String @default("futures") // spot, futures, inverse
+
+  // Time
+  timeframe String // 1m, 5m, 15m, 1h, 4h, 1d
+  openTime  DateTime // Start time of candle
+  closeTime DateTime // End time of candle
+
+  // OHLCV Data
+  open   Float // Opening price
+  high   Float // Highest price
+  low    Float // Lowest price
+  close  Float // Closing price
+  volume Float // Trading volume
+
+  // Additional metrics
+  quoteVolume         Float? // Volume in quote currency (USDT)
+  trades              Int? // Number of trades
+  takerBuyVolume      Float? // Taker buy volume
+  takerBuyQuoteVolume Float? // Taker buy quote volume
+
+  // Metadata
+  isFinal Boolean @default(true) // Is this a closed candle?
+
+  createdAt DateTime @default(now())
+
+  @@unique([symbol, exchange, timeframe, openTime])
+  @@index([symbol, exchange, timeframe, openTime])
+  @@index([exchange, openTime])
+}
+
+// ==================== EXCHANGE SYNC STATUS ====================
+
+model ExchangeSyncStatus {
+  id String @id @default(cuid())
+
+  exchange   String // binance, bybit, okx, etc.
+  symbol     String // BTCUSDT
+  marketType String @default("futures") // spot, futures, inverse
+  timeframe  String @default("1h") // 1m, 5m, 15m, 1h, 4h, 1d
+
+  // Sync status
+  lastSyncTime   DateTime?
+  lastCandleTime DateTime? // Timestamp of the last synced candle
+  candlesCount   Int       @default(0) // Number of candles stored
+  isSyncing      Boolean   @default(false)
+  lastError      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([exchange, symbol, marketType, timeframe])
+}
+
+// ==================== EXTERNAL POSITION TRACKING ====================
+// Positions opened manually on exchange, detected via API
+
+model ExternalPosition {
+  id        String  @id @default(cuid())
+  accountId String
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  // Exchange identification
+  exchangeId   String // binance, bybit, okx, etc.
+  exchangeType String // spot, futures, inverse
+
+  // Position identification on exchange
+  exchangePositionId String? // Exchange-specific position ID
+  symbol             String // e.g., BTCUSDT
+
+  // Position details from exchange
+  direction String // LONG or SHORT
+  status    String @default("DETECTED") // DETECTED, PENDING_APPROVAL, ADOPTED, IGNORED, CLOSED
+
+  // Position size
+  amount        Float // Position size in coins
+  amountUsd     Float // Position size in USDT
+  avgEntryPrice Float
+  currentPrice  Float?
+  leverage      Int    @default(1)
+
+  // Unrealized PnL from exchange
+  unrealizedPnl        Float?
+  unrealizedPnlPercent Float?
+
+  // Risk management (to be set when adopted)
+  stopLoss     Float?
+  takeProfit   Float?
+  trailingStop String? // JSON: {"type": "PERCENT", "value": 5, "activated": false}
+
+  // Reference to internal position (when adopted)
+  positionId String?
+
+  // Detection timestamps
+  detectedAt DateTime  @default(now())
+  lastSyncAt DateTime?
+
+  // User response
+  userResponded Boolean   @default(false)
+  userResponse  String? // YES, NO
+  respondedAt   DateTime?
+
+  // Notification tracking
+  telegramMessageId String? // Telegram message ID for inline keyboard
+  notifiedAt        DateTime?
+
+  // Closed on exchange
+  closedAt    DateTime?
+  closeReason String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([accountId, symbol, direction, status])
+  @@index([accountId, status])
+  @@index([status, detectedAt])
+}
+
+// ==================== PENDING POSITION REQUEST ====================
+// Requests to adopt externally opened positions
+
+model PendingPositionRequest {
+  id        String  @id @default(cuid())
+  accountId String
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  // Exchange info
+  exchange   String // binance, bybit, okx, etc.
+  marketType String // SPOT or FUTURES
+
+  // Position details
+  symbol        String
+  direction     String // LONG or SHORT
+  size          Float // Position size in coins
+  entryPrice    Float
+  currentPrice  Float
+  leverage      Int    @default(1)
+  unrealizedPnl Float  @default(0)
+
+  // Risk management from exchange
+  stopLoss         Float?
+  takeProfit       Float?
+  liquidationPrice Float?
+
+  // Request status
+  status String @default("PENDING") // PENDING, ACCEPTED, REJECTED, EXPIRED
+
+  // Expiration
+  expiresAt DateTime
+
+  // Telegram integration
+  telegramMessageId String?
+  telegramChatId    String?
+
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  respondedAt DateTime?
+
+  // Reference to created position (when accepted)
+  positionId String?
+
+  @@unique([accountId, symbol, direction, status])
+  @@index([accountId, status])
+  @@index([status, expiresAt])
+}
+
+// ==================== AGGREGATED DAILY STATS ====================
+// Pre-calculated daily metrics for faster queries
+
+model DailyStats {
+  id String @id @default(cuid())
+
+  symbol   String
+  exchange String @default("binance")
+
+  // Date
+  date DateTime // Start of day (UTC)
+
+  // Price stats
+  open  Float
+  high  Float
+  low   Float
+  close Float
+
+  // Volume stats
+  volume      Float
+  quoteVolume Float
+  trades      Int
+
+  // Funding (for futures)
+  avgFundingRate Float?
+  totalFunding   Float?
+  fundingCount   Int    @default(0)
+
+  // Volatility
+  volatility         Float? // Daily volatility %
+  priceChangePercent Float?
+
+  createdAt DateTime @default(now())
+
+  @@unique([symbol, exchange, date])
+  @@index([symbol, exchange, date])
+}
+
+// ==================== MARKET SETTINGS ====================
+// User-configurable market display settings
+
+model MarketSettings {
+  id     String  @id @default(cuid())
+  userId String?
+
+  // Selected trading pairs configuration
+  // JSON array: [{"symbol": "BTCUSDT", "exchange": "binance"}, ...]
+  selectedPairs String @default("[]")
+
+  // UI preferences
+  showExchangeColumn Boolean @default(true)
+  show24hChange      Boolean @default(true)
+  showVolume         Boolean @default(false)
+
+  // Sorting
+  sortBy        String @default("symbol") // symbol, price, change24h
+  sortDirection String @default("asc") // asc, desc
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ==================== ARGUS BOT ====================
+// Automated pump and dump detection and trading
+// Named after the mythological hundred-eyed giant who watches everything
+
+model ArgusBot {
+  id     String @id @default(cuid())
+  userId String
+  name   String
+
+  // Status
+  status String @default("ACTIVE") // ACTIVE, PAUSED, STOPPED
+
+  // Exchange settings
+  exchange  String  @default("bingx") // bingx, binance, bybit
+  accountId String?
+
+  // Strategy toggles
+  enable5Long   Boolean @default(true)
+  enable5Short  Boolean @default(true)
+  enable12Long  Boolean @default(true)
+  enable12Short Boolean @default(true)
+
+  // Detection thresholds (decimal: 0.05 = 5%)
+  pumpThreshold5m  Float @default(0.05)
+  pumpThreshold15m Float @default(0.10)
+  dumpThreshold5m  Float @default(-0.05)
+  dumpThreshold15m Float @default(-0.10)
+
+  // Market cap filter
+  maxMarketCap Float @default(100000000) // $100M default
+  minMarketCap Float @default(1000000) // $1M default
+
+  // Orderbook filter
+  useImbalanceFilter Boolean @default(false)
+  imbalanceThreshold Float   @default(0.2)
+
+  // Risk management
+  leverage     Int    @default(10)
+  positionSize Float  @default(50) // USDT per trade
+  stopLoss5    Float  @default(0.05) // 5%
+  stopLoss12   Float  @default(0.12) // 12%
+  takeProfit5  String @default("[0.05, 0.10, 0.15]") // JSON array
+  takeProfit12 String @default("[0.12, 0.18, 0.25]") // JSON array
+
+  // Trailing stop
+  useTrailing          Boolean @default(false)
+  trailingActivation5  Float   @default(0.03)
+  trailingActivation12 Float   @default(0.06)
+  trailingDistance5    Float   @default(0.015)
+  trailingDistance12   Float   @default(0.03)
+
+  // Cooldown
+  cooldownMinutes Int @default(30)
+
+  // Notifications
+  notifyOnSignal Boolean @default(true)
+  notifyOnTrade  Boolean @default(true)
+
+  // ==================== MARKET FORECAST INTEGRATION ====================
+  // Optional: Use Market Forecast to boost/filter signals
+  useMarketForecast    Boolean @default(false) // Enable forecast integration
+  forecastBoostSignals Boolean @default(true) // Apply forecast to boost signal confidence
+  forecastWeight       Float   @default(0.3) // Weight of forecast in signal scoring (0-1)
+  forecastConfirmOnly  Boolean @default(false) // Only trade when forecast confirms signal
+  forecastRiskProfile  String  @default("normal") // easy, normal, hard, scalper
+  forecastStrategy     String  @default("basic") // basic, multi_tp, trailing, reentry_24h
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, status])
+  @@index([exchange, status])
+}
+
+// ==================== ARGUS SIGNAL HISTORY ====================
+// Store detected pump/dump signals for analysis
+
+model ArgusSignal {
+  id String @id @default(cuid())
+
+  // Signal identification
+  symbol   String
+  exchange String
+  type     String // PUMP_5, PUMP_12, DUMP_5, DUMP_12
+
+  // Price data
+  priceChange   Float // Decimal: 0.05 = 5%
+  currentPrice  Float
+  previousPrice Float
+  volume24h     Float?
+
+  // Filters data
+  marketCap Float?
+  imbalance Float?
+
+  // Processing
+  processed   Boolean   @default(false)
+  processedAt DateTime?
+
+  // Result (if trade was opened)
+  tradeId String?
+  botId   String?
+
+  // Timestamp
+  timestamp DateTime @default(now())
+
+  @@index([symbol, type, timestamp])
+  @@index([processed, timestamp])
+}
+
+// ==================== MARKET FORECAST HISTORY ====================
+// Store 24-hour market forecasts for analysis and backtesting
+
+model MarketForecastHistory {
+  id String @id @default(cuid())
+
+  // Forecast result
+  direction  String // UPWARD, DOWNWARD, CONSOLIDATION
+  confidence Float // 0-1, how confident in the forecast
+
+  // Probabilities
+  upwardProb        Float // Probability of upward movement
+  downwardProb      Float // Probability of downward movement
+  consolidationProb Float // Probability of consolidation
+
+  // Market indicators at forecast time
+  avgRoc24h        Float // Average 24h rate of change
+  avgAtrPercent    Float // Average ATR as % of price
+  avgTrendStrength Float // Average EMA trend strength
+  avgVolumeRatio   Float // Average volume ratio
+  avgCorrelation   Float // Average cross-asset correlation
+
+  // Trading signal derived from forecast
+  tradingAction     String? // BUY, SELL, HOLD
+  tradingLeverage   Int? // Suggested leverage
+  stopLossPercent   Float? // Stop loss %
+  takeProfitPercent Float? // Take profit %
+  tradingReason     String? // Reason for the trading signal
+
+  // Accuracy tracking (filled after 24h)
+  actualDirection String? // Actual direction after 24h
+  priceChange24h  Float? // Actual price change after 24h
+  wasCorrect      Boolean? // Was forecast correct?
+
+  // Timestamps
+  timestamp   DateTime  @default(now())
+  evaluatedAt DateTime? // When actual result was evaluated
+
+  createdAt DateTime @default(now())
+
+  @@index([direction, timestamp])
+  @@index([wasCorrect, timestamp])
+}
+
+// ==================== BINANCE API LOGGING ====================
+// Comprehensive logging for Binance API requests, responses, and errors
+
+model BinanceApiRequestLog {
+  id String @id @default(cuid())
+
+  // Request info
+  timestamp    DateTime @default(now())
+  endpoint     String
+  method       String // GET, POST, DELETE
+  params       String? // JSON string of parameters (sanitized)
+  apiKeyMasked String? // Last 8 chars of API key
+
+  // Response info
+  responseCode Int
+  responseBody String? // JSON string of response (truncated if large)
+  duration     Int // milliseconds
+  errorMessage String?
+
+  // Rate limit tracking
+  rateLimitUsed Int?
+  rateLimitRem  Int?
+
+  // Context
+  accountId String?
+  userId    String?
+
+  createdAt DateTime @default(now())
+
+  @@index([timestamp])
+  @@index([endpoint])
+  @@index([responseCode])
+}
+
+model BinanceOrderEventLog {
+  id String @id @default(cuid())
+
+  // Timestamp
+  timestamp DateTime @default(now())
+
+  // Order identification
+  orderId         String?
+  clientOrderId   String?
+  symbol          String
+  exchangeOrderId String? // Exchange-specific order ID
+
+  // Order details
+  side   String // BUY or SELL
+  type   String // LIMIT, MARKET, etc.
+  status String // NEW, FILLED, CANCELLED, REJECTED, etc.
+
+  // Prices and quantities
+  price         Float?
+  quantity      Float?
+  executedQty   Float?
+  cumulativeQty Float?
+  avgPrice      Float?
+
+  // Fees
+  commission      Float?
+  commissionAsset String?
+
+  // Error tracking
+  event        String // CREATED, UPDATED, FILLED, CANCELLED, REJECTED
+  errorCode    Int?
+  errorMessage String?
+
+  // Raw data
+  rawData String? // JSON string of full response
+
+  // Context
+  accountId String?
+  userId    String?
+
+  createdAt DateTime @default(now())
+
+  @@index([timestamp])
+  @@index([symbol])
+  @@index([orderId])
+  @@index([clientOrderId])
+  @@index([event])
+}
+
+model BinanceErrorLog {
+  id String @id @default(cuid())
+
+  // Error info
+  timestamp    DateTime @default(now())
+  errorCode    Int
+  errorMessage String
+  httpStatus   Int
+
+  // Request context
+  endpoint String
+  params   String? // JSON string (sanitized)
+
+  // Categorization
+  category      String // NETWORK, AUTHENTICATION, RATE_LIMIT, INVALID_REQUEST, ORDER_REJECTED, INSUFFICIENT_FUNDS, UNKNOWN
+  isRecoverable Boolean @default(false)
+
+  // Resolution
+  resolved   Boolean   @default(false)
+  resolvedAt DateTime?
+  notes      String?
+  retryCount Int       @default(0)
+
+  // Context
+  accountId String?
+  userId    String?
+
+  createdAt DateTime @default(now())
+
+  @@index([timestamp])
+  @@index([errorCode])
+  @@index([category])
+  @@index([resolved])
+}
+
+model BinanceTradeLog {
+  id String @id @default(cuid())
+
+  // Timestamp
+  timestamp DateTime @default(now())
+
+  // Trade identification
+  tradeId     String
+  orderId     String?
+  orderListId String?
+
+  // Symbol and side
+  symbol  String
+  isBuyer Boolean
+
+  // Trade details
+  price    Float
+  quantity Float
+  quoteQty Float
+
+  // Fees
+  commission      Float
+  commissionAsset String
+
+  // Market info
+  isMaker     Boolean
+  isBestMatch Boolean
+
+  // Context
+  accountId String?
+  userId    String?
+
+  createdAt DateTime @default(now())
+
+  @@unique([tradeId, symbol])
+  @@index([timestamp])
+  @@index([symbol])
+  @@index([orderId])
+}
+
+// ==================== EXCHANGE API LOG ====================
+// Comprehensive logging of all API requests and responses
+
+model ExchangeApiLog {
+  id String @id @default(cuid())
+
+  // Timestamp
+  timestamp DateTime @default(now())
+
+  // Exchange identification
+  exchange    String // binance, bybit, okx, etc.
+  environment String @default("mainnet") // mainnet, testnet
+
+  // Request details
+  endpoint       String // API endpoint path
+  method         String // GET, POST, PUT, DELETE
+  category       String? // spot, linear, inverse, option (for Bybit)
+  requestParams  String? // JSON string of request parameters
+  requestHeaders String? // JSON string of headers (sensitive data masked)
+
+  // Response details
+  responseStatus Int // HTTP status code
+  responseTime   Int // Response time in milliseconds
+  responseBody   String? // JSON string of response body
+
+  // Error tracking
+  isError      Boolean @default(false)
+  errorCode    Int? // Exchange-specific error code
+  errorMessage String? // Error message from exchange
+  errorData    String? // JSON string of additional error data
+
+  // Classification
+  requestType      String // market, trade, account, websocket
+  isOrderRejection Boolean @default(false) // Specifically track order rejections
+
+  // Context
+  accountId String?
+  userId    String?
+
+  createdAt DateTime @default(now())
+
+  @@index([timestamp])
+  @@index([exchange, isError])
+  @@index([exchange, errorCode])
+  @@index([isOrderRejection])
+  @@index([requestType])
+}
+
+// ==================== EXCHANGE ERROR CATALOG ====================
+// Reference table of known error codes and their meanings
+
+model ExchangeErrorCatalog {
+  id String @id @default(cuid())
+
+  // Exchange identification
+  exchange  String // binance, bybit, okx
+  errorCode Int // Error code from exchange
+  errorName String // Error name/identifier
+
+  // Error classification
+  severity String @default("ERROR") // INFO, WARNING, ERROR, CRITICAL
+  category String // AUTH, RATE_LIMIT, ORDER, BALANCE, SYSTEM
+
+  // Documentation
+  description String // Human-readable description
+  solution    String? // Suggested solution
+
+  // Metadata
+  httpStatus    Int? // Associated HTTP status code
+  isRecoverable Boolean @default(true) // Can the error be recovered?
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([exchange, errorCode])
+}
+
+// ==================== PINE SCRIPT INDICATORS ====================
+// Custom indicators written in Pine Script / PineTS syntax
+
+model PineIndicator {
+  id     String  @id @default(cuid())
+  userId String?
+
+  // Basic info
+  name        String
+  description String?
+  category    String  @default("custom") // custom, moving_average, oscillator, trend, volume, volatility
+
+  // Code
+  pineCode   String // Original Pine Script code
+  pinetsCode String? // Converted PineTS JavaScript code (cached)
+
+  // Settings schema
+  // JSON: [{"name": "length", "type": "int", "default": 14, "min": 1, "max": 200}, ...]
+  inputSchema String? @default("[]")
+
+  // Output config
+  // JSON: [{"name": "ma", "type": "line", "color": "#2962FF"}, ...]
+  outputConfig String? @default("[]")
+
+  // Display settings
+  overlay Boolean @default(true) // true = on main chart, false = separate pane
+  scale   String  @default("same") // same, left, right
+
+  // Metadata
+  version    String  @default("1.0.0")
+  author     String?
+  isPublic   Boolean @default(false) // Share with other users
+  isFeatured Boolean @default(false) // Featured in indicator library
+
+  // Usage tracking
+  useCount   Int       @default(0)
+  lastUsedAt DateTime?
+
+  // Status
+  status String @default("active") // active, deprecated, broken
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, category])
+  @@index([isPublic, isFeatured])
+}
+
+// ==================== VISION BOT ====================
+// Market Forecast powered trading bot with automated signal execution
+
+model VisionBot {
+  id        String  @id @default(cuid())
+  accountId String
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  name        String
+  description String?
+  isActive    Boolean @default(false)
+
+  // Trading pair
+  symbol     String @default("BTC/USDT")
+  exchangeId String @default("binance")
+
+  // Direction
+  direction String @default("LONG") // LONG, SHORT, BOTH
+
+  // Leverage and margin
+  leverage    Int    @default(10)
+  marginMode  String @default("ISOLATED") // ISOLATED or CROSSED
+  tradeAmount Float  @default(100) // Amount per trade in USDT
+
+  // Market Forecast settings
+  useForecast         Boolean @default(true)
+  confidenceThreshold Float   @default(0.7) // Minimum confidence to trade (0-1)
+  riskProfile         String  @default("normal") // easy, normal, hard, scalper
+  strategy            String  @default("reentry_24h") // basic, multi_tp, trailing, reentry_24h
+
+  // Risk management
+  stopLoss     Float? // Stop loss percentage (e.g., 5 = 5%)
+  takeProfit   Float? // Take profit percentage
+  trailingStop String? // JSON: {"enabled": true, "activationPercent": 3, "distancePercent": 1.5}
+
+  // Additional symbols for correlation analysis
+  // JSON array: ["ETH/USDT", "SOL/USDT"]
+  cryptoSymbols String @default("[\"BTC/USDT\"]")
+  stockIndices  String @default("[]") // JSON array: ["^GSPC", "^DJI"]
+  goldSymbol    String @default("GC=F")
+
+  // Analysis settings
+  timeframe         String @default("1h") // 5m, 15m, 1h, 4h, 1d
+  lookbackDays      Int    @default(30)
+  volatilityLow     Float  @default(0.01) // Low volatility threshold
+  volatilityHigh    Float  @default(0.05) // High volatility threshold
+  trendThreshold    Float  @default(0.02) // Trend detection threshold
+  correlationWeight Float  @default(0.30) // Weight of correlation in forecast
+
+  // Trading settings
+  tradingEnabled Boolean @default(false) // Enable actual trading (vs signals only)
+  tradingFee     Float   @default(0.001) // Trading fee (0.1% default)
+  initialCapital Float   @default(10000) // Starting capital for paper trading
+
+  // Timing
+  forecastIntervalMinutes Int @default(60) // How often to run forecast
+  tradingCycleHours       Int @default(24) // Trading cycle duration
+
+  // Telegram notifications
+  telegramEnabled Boolean @default(false)
+  telegramChatId  String?
+
+  // Status tracking
+  status         String    @default("STOPPED") // STOPPED, RUNNING, PAUSED
+  startedAt      DateTime?
+  stoppedAt      DateTime?
+  lastForecastAt DateTime?
+  lastTradeAt    DateTime?
+
+  // Performance
+  totalProfit Float @default(0)
+  totalTrades Int   @default(0)
+  winTrades   Int   @default(0)
+  lossTrades  Int   @default(0)
+  realizedPnL Float @default(0)
+  maxDrawdown Float @default(0)
+
+  // State (JSON for runtime data)
+  currentState String? // JSON: {"lastSignal": "LONG", "lastPrice": 50000, ...}
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([accountId, isActive])
+  @@index([symbol, exchangeId, isActive])
+}
+
+// ==================== STRATEGY TEMPLATE ====================
+// Reusable strategy templates for bots (stored as files + DB reference)
+
+model StrategyTemplate {
+  id     String  @id @default(cuid())
+  userId String?
+
+  // Basic info
+  name        String
+  description String?
+  category    String  @default("custom") // grid, dca, bb, argus, vision, custom
+  botType     String // GRID, DCA, BB, ARGUS, VISION
+
+  // Template data (JSON configuration)
+  config String // Full JSON configuration for the bot
+
+  // Metadata
+  version    String  @default("1.0.0")
+  author     String?
+  isPublic   Boolean @default(false)
+  isFeatured Boolean @default(false)
+
+  // Usage tracking
+  useCount Int @default(0)
+
+  // Tags for search
+  tags String? // JSON array: ["trend", "futures", "low-risk"]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([botType, isPublic])
+  @@index([userId, category])
+}
+
+// ==================== SIGNAL CLASSIFICATION & FILTERING ====================
+
+// ClassifiedSignal - Store classified signals for training and tracking
+model ClassifiedSignal {
+  id String @id @default(cuid())
+
+  // Symbol info
+  symbol    String
+  direction String // LONG, SHORT
+
+  // Outcome tracking
+  outcome    String @default("PENDING") // PENDING, WIN, LOSS, BREAKEVEN
+  pnlPercent Float  @default(0)
+
+  // Classification data
+  probability Float // 0-1 confidence
+  features    String // JSON: features used for classification
+
+  // Source
+  botType String // BB, DCA, VISION, GRID, ORION, ARGUS
+
+  // Timestamps
+  timestamp  DateTime  @default(now())
+  resolvedAt DateTime?
+
+  // Relations
+  userId String?
+  user   User?   @relation(fields: [userId], references: [id])
+
+  @@index([symbol, botType, outcome])
+  @@index([timestamp])
+}
+
+// SignalFilterConfig - Store filter configurations
+model SignalFilterConfig {
+  id     String  @id @default(cuid())
+  userId String?
+
+  // Filter type
+  filterType String // ENHANCED, BB, DCA, VISION
+
+  // Configuration
+  config String // JSON: full configuration
+
+  // Performance tracking
+  totalSignals Int   @default(0)
+  winSignals   Int   @default(0)
+  winRate      Float @default(0)
+
+  // Active status
+  isActive Boolean @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([filterType, isActive])
+}
+
+// EnsembleWeights - Store dynamic ensemble weights
+model EnsembleWeights {
+  id String @id @default(cuid())
+
+  // Symbol/timeframe context
+  symbol    String
+  timeframe String @default("1h")
+
+  // Indicator weights
+  superTrend Float @default(0.3)
+  npc        Float @default(0.4)
+  squeeze    Float @default(0.3)
+
+  // Performance metrics
+  totalSignals Int   @default(0)
+  accuracy     Float @default(0)
+
+  // Last optimization
+  lastOptimized DateTime @default(now())
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([symbol, timeframe])
+}
+
+// MLModelTraining - Track ML model training
+model MLModelTraining {
+  id String @id @default(cuid())
+
+  // Model info
+  modelType String // LAWRENCE, LSTM, etc.
+  symbol    String?
+
+  // Training data
+  samplesCount Int
+  features     String // JSON: feature names
+
+  // Results
+  accuracy  Float?
+  precision Float?
+  recall    Float?
+  f1Score   Float?
+
+  // Model state
+  status String @default("PENDING") // PENDING, TRAINING, COMPLETED, FAILED
+
+  // Timestamps
+  startedAt   DateTime?
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([modelType, status])
+}
+
+// ==================== ML TRAINING DATA ====================
+
+// MLTrainingSample - Individual training samples for Lawrence Classifier
+model MLTrainingSample {
+  id String @id @default(cuid())
+
+  // Sample identification
+  sourceType String // SIGNAL, TRADE, MANUAL
+  sourceId   String? // Reference to original signal/trade
+
+  // Classification data
+  direction String // LONG, SHORT, NEUTRAL
+  label     String // LONG, SHORT, NEUTRAL (actual outcome)
+
+  // Features (normalized 0-1)
+  features String // JSON: { "n_rsi": 0.6, "n_trend": 0.8, ... }
+
+  // Outcome tracking
+  pnlPercent  Float   @default(0)
+  holdingTime Int     @default(0) // seconds
+  outcome     String  @default("PENDING") // WIN, LOSS, BREAKEVEN, PENDING
+
+  // Quality metrics
+  confidence   Float @default(0.5) // Original confidence
+  mlScore      Float @default(0.5) // ML agreement score
+  qualityScore Float @default(0.5) // Overall quality
+
+  // Weight for training
+  weight Float @default(1.0)
+
+  // Context
+  symbol   String
+  exchange String @default("binance")
+  botCode  String // HFT, MFT, LFT, etc.
+
+  // Timestamps
+  signalTime  DateTime
+  resolvedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([sourceType, outcome])
+  @@index([botCode, outcome])
+  @@index([symbol, signalTime])
+}
+
+// MLEvaluationMetrics - Track model performance over time
+model MLEvaluationMetrics {
+  id String @id @default(cuid())
+
+  // Time period
+  periodStart DateTime
+  periodEnd   DateTime
+
+  // Sample counts
+  totalSamples  Int @default(0)
+  winSamples    Int @default(0)
+  lossSamples   Int @default(0)
+  pendingSamples Int @default(0)
+
+  // Accuracy metrics
+  overallAccuracy Float @default(0)
+  longAccuracy    Float @default(0)
+  shortAccuracy   Float @default(0)
+  neutralAccuracy Float @default(0)
+
+  // Performance metrics
+  precision Float @default(0)
+  recall    Float @default(0)
+  f1Score   Float @default(0)
+  
+  // Financial metrics
+  avgPnlPercent  Float @default(0)
+  avgWinPercent  Float @default(0)
+  avgLossPercent Float @default(0)
+  profitFactor   Float @default(0)
+  sharpeRatio    Float @default(0)
+  
+  // By bot breakdown
+  byBotMetrics String // JSON: { "HFT": { "accuracy": 0.65, ... }, ... }
+  
+  // By symbol breakdown
+  bySymbolMetrics String // JSON: { "BTCUSDT": { "accuracy": 0.7, ... }, ... }
+
+  createdAt DateTime @default(now())
+
+  @@unique([periodStart, periodEnd])
+  @@index([periodStart])
+}
+
+// ============================================================================
+// LOGOS SELF-LEARNING SYSTEM
+// ============================================================================
+
+// LearningTrade - Record all trades for learning
+model LearningTrade {
+  id String @id
+
+  // Source of trade
+  source     String  // 'manual', 'signal', 'bot'
+  botCode    String? // For signal/bot trades
+
+  // Trade details
+  symbol     String
+  exchange   String
+  direction  String  // 'LONG', 'SHORT'
+  entryPrice Float
+  exitPrice  Float
+  size       Float
+
+  // Results
+  pnl        Float
+  pnlPercent Float
+  duration   Int     // milliseconds
+  timestamp  DateTime
+  success    Boolean
+
+  // Context
+  marketConditions  String?  // JSON
+  signalConfidence  Float?
+  signalReason      String?
+
+  createdAt DateTime @default(now())
+
+  @@index([source])
+  @@index([botCode])
+  @@index([symbol])
+  @@index([success])
+  @@index([timestamp])
+}
+
+// BotPerformance - Track performance of each bot
+model BotPerformance {
+  id String @id @default(cuid())
+
+  botCode String @unique
+
+  // Signal counts
+  totalSignals     Int @default(0)
+  successfulSignals Int @default(0)
+  failedSignals    Int @default(0)
+  accuracy         Float @default(0)
+
+  // PnL metrics
+  avgPnl       Float @default(0)
+  avgPnlPercent Float @default(0)
+
+  // Condition analysis
+  bestConditions  String // JSON array
+  worstConditions String // JSON array
+
+  // Symbol preferences
+  preferredSymbols String // JSON array
+  avoidedSymbols   String // JSON array
+
+  lastUpdated DateTime @updatedAt
+
+  @@index([accuracy])
+}
+
+// LearningModel - Store the learning model state
+model LearningModel {
+  id String @id @default(cuid())
+
+  // Weights and preferences
+  botWeights         String // JSON: { "HFT": 0.7, "MFT": 0.5, ... }
+  symbolPreferences  String // JSON: { "BTCUSDT": ["HFT", "MFT"], ... }
+  conditionMultipliers String // JSON: { "high_volatility": 0.8, ... }
+  timePreferences    String // JSON: { "0": 0.5, "1": 0.6, ... }
+
+  totalSamples Int @default(0)
+  lastUpdated  DateTime @updatedAt
+}
+
+// ==================== ORDER FILL TRACKING ====================
+// Tracks order execution status and fills from exchanges
+
+model OrderFillTracking {
+  id String @id @default(cuid())
+
+  // Order identification
+  orderId         String   @unique // Internal order ID
+  exchangeOrderId String?  // Exchange-assigned order ID
+  clientOrderId   String?  // Client-provided order ID
+
+  // Symbol and exchange
+  symbol   String
+  exchange String // binance, bybit, okx, bitget, bingx
+
+  // Order details
+  side              String  // BUY, SELL
+  orderType         String  // MARKET, LIMIT, STOP_MARKET, STOP_LIMIT, TRAILING_STOP
+  requestedQuantity Float
+  filledQuantity    Float   @default(0)
+  remainingQuantity Float   @default(0)
+  limitPrice        Float?
+
+  // Fill information
+  avgFillPrice Float @default(0)
+  totalFees    Float @default(0)
+  feeCurrency  String @default("USDT")
+
+  // Status
+  status String @default("NEW") // NEW, SUBMITTED, PARTIALLY_FILLED, FILLED, CANCELLED, REJECTED, EXPIRED
+
+  // Fill events (JSON array of FillEvent)
+  fills String @default("[]")
+
+  // Position context
+  positionSide String? // LONG, SHORT, BOTH (for hedge mode)
+  reduceOnly   Boolean @default(false)
+  positionId   String?
+  signalId     Int?
+
+  // Demo flag
+  isDemo Boolean @default(false)
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  filledAt  DateTime? // When order was fully filled
+
+  @@index([exchangeOrderId])
+  @@index([clientOrderId])
+  @@index([symbol, exchange])
+  @@index([positionId])
+  @@index([signalId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// SignalEntryTracking - Tracks fill status for signal entry prices
+model SignalEntryTracking {
+  id String @id @default(cuid())
+
+  // Signal reference
+  signalId   Int
+  entryIndex Int // Index of the entry price in the signal
+
+  // Entry details
+  entryPrice        Float
+  requestedQuantity Float
+  filledQuantity    Float @default(0)
+  avgFillPrice      Float @default(0)
+
+  // Status
+  isFilled Boolean @default(false)
+
+  // Associated orders (JSON array of order IDs)
+  orderIds String @default("[]")
+
+  // Timestamps
+  firstFillAt  DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([signalId, entryIndex])
+  @@index([signalId])
+  @@index([isFilled])
+}
+
+// ==================== AUTO-TRADING STATE MODELS ====================
+// State tracking for Cornix-compatible auto-trading features
+
+// TPGraceState - Tracks TP Grace retry attempts for positions
+model TPGraceState {
+  id String @id @default(cuid())
+
+  // Position reference
+  positionId String @unique
+  signalId   Int?
+
+  // TP Targets state (JSON array)
+  tpTargets String @default("[]") // JSON: [{id, price, amount, filledAmount, retryCount, status}]
+
+  // Overall state
+  totalRetries Int @default(0)
+  maxRetries   Int @default(3)
+  capPercent   Float @default(0.5) // % adjustment per retry
+  direction    String // LONG or SHORT
+  status       String @default("ACTIVE") // ACTIVE, COMPLETED, CANCELLED
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  completedAt DateTime?
+
+  @@index([positionId])
+  @@index([status])
+}
+
+// TrailingState - Tracks trailing stop state for positions
+model TrailingState {
+  id String @id @default(cuid())
+
+  // Position reference
+  positionId String @unique
+  signalId   Int?
+
+  // Trailing type and config
+  trailingType String @default("BREAKEVEN") // BREAKEVEN, MOVING_TARGET, MOVING_2_TARGET, PERCENT_BELOW_TRIGGERS, PERCENT_BELOW_HIGHEST
+  triggerType  String @default("TARGET_REACHED") // TARGET_REACHED, PERCENT_ABOVE_ENTRY
+  triggerValue Float? // Target # or percentage
+
+  // State tracking
+  status           String @default("INACTIVE") // INACTIVE, TRIGGERED, ACTIVE, STOPPED
+  originalSL       Float?
+  currentSL        Float?
+  avgEntryPrice    Float
+  highestPrice     Float?
+  lowestPrice      Float?
+  triggerTargetIdx Int @default(-1)
+  lastTPPrice      Float?
+  last2TPPrice     Float?
+  trailingPercent  Float?
+
+  // Direction
+  direction String // LONG or SHORT
+
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  activatedAt DateTime?
+
+  @@index([positionId])
+  @@index([status])
+}
+
+// FirstEntryIteration - Tracks First Entry as Market iterations
+model FirstEntryIteration {
+  id String @id @default(cuid())
+
+  // Position/Signal reference
+  positionId String?
+  signalId   Int?
+
+  // State
+  status          String @default("PENDING") // PENDING, ACTIVE, FILLED, CANCELLED, EXPIRED
+  mode            String @default("ENTRY_PRICE_REACHED") // IMMEDIATE, ENTRY_PRICE_REACHED
+  originalPrice   Float
+  currentPrice    Float
+  cappedPrice     Float
+  iterations      Int @default(0)
+  maxIterations   Int @default(200)
+  iterationStep   Float @default(0.001) // 0.1%
+  amount          Float
+  filledAmount    Float @default(0)
+  direction       String // LONG or SHORT
+
+  // Timestamps
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  lastIterationAt DateTime?
+
+  @@index([positionId])
+  @@index([signalId])
+  @@index([status])
+}
+
+// OrderExecution - Tracks order execution details
+model OrderExecution {
+  id String @id @default(cuid())
+
+  // Order reference
+  orderId         String @unique
+  exchangeOrderId String?
+  clientOrderId   String?
+
+  // Position context
+  positionId   String?
+  signalId     Int?
+  botConfigId  String?
+
+  // Order details
+  symbol       String
+  exchange     String
+  side         String // BUY, SELL
+  orderType    String // MARKET, LIMIT, STOP_LIMIT, STOP_MARKET
+  orderPurpose String // ENTRY, TP, SL, TRAILING_SL
+
+  // Amount and price
+  requestedAmount Float
+  filledAmount    Float @default(0)
+  limitPrice      Float?
+  stopPrice       Float?
+  avgFillPrice    Float @default(0)
+
+  // Trading mode
+  tradingMode String @default("PAPER") // PAPER, TESTNET, DEMO, LIVE
+
+  // Status
+  status      String @default("PENDING") // PENDING, OPEN, PARTIALLY_FILLED, FILLED, CANCELLED, REJECTED, EXPIRED
+  retryCount  Int @default(0)
+  maxRetries  Int @default(0)
+  lastError   String?
+
+  // Fees
+  totalFees   Float @default(0)
+  feeCurrency String @default("USDT")
+
+  // Timestamps
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  submittedAt DateTime?
+  filledAt    DateTime?
+
+  @@index([orderId])
+  @@index([exchangeOrderId])
+  @@index([positionId])
+  @@index([signalId])
+  @@index([status])
+}
+
+// CornixFeatureMetric - Tracks usage metrics for Cornix features
+model CornixFeatureMetric {
+  id String @id @default(cuid())
+
+  // Feature identification
+  featureName String // firstentry, tpgrace, trailing, etc.
+  command     String // The command that was executed
+
+  // Execution details
+  success     Boolean @default(true)
+  executionTime Int // milliseconds
+  errorMessage String?
+
+  // Context
+  source      String @default("ORACLE") // ORACLE, TELEGRAM, API
+  botConfigId String?
+  symbol      String?
+  exchange    String?
+
+  // Timestamps
+  createdAt DateTime @default(now())
+
+  @@index([featureName])
+  @@index([createdAt])
+  @@index([source])
+}
+
+// ExchangeConnectionStatus - Tracks exchange connection states
+model ExchangeConnectionStatus {
+  id String @id @default(cuid())
+
+  // Exchange identification
+  exchangeId String // binance, bybit, okx, bitget, bingx
+  accountId  String?
+
+  // Connection state
+  status       String @default("DISCONNECTED") // CONNECTED, DISCONNECTED, ERROR
+  tradingMode  String @default("PAPER") // PAPER, TESTNET, DEMO, LIVE
+
+  // API status
+  apiKeyValid     Boolean @default(false)
+  lastPingAt      DateTime?
+  lastError       String?
+  lastErrorAt     DateTime?
+
+  // Rate limiting
+  requestsCount   Int @default(0)
+  requestsLimit   Int @default(1200)
+  resetAt         DateTime?
+
+  // Timestamps
+  connectedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([exchangeId, accountId])
+  @@index([exchangeId])
+  @@index([status])
+}
+
+// ==================== GENETIC ALGORITHM OPTIMIZATION ====================
+// Persists GA optimization jobs for trading bot parameter optimization
+
+model GAOptimizationJob {
+  id String @id @default(cuid())
+
+  // Job identification
+  jobId     String @unique // botCode-timestamp format
+  botCode   String
+  botType   String // DCA, BB, ORION, LOGOS, GRID, MFT
+  symbol    String
+
+  // Status
+  status    String @default("pending") // pending, running, paused, completed, failed, cancelled
+
+  // Configuration (JSON)
+  config    String // JSON: GeneticConfig
+  geneTemplate String // JSON: Gene[]
+  constraints  String // JSON: Constraint[]
+
+  // Progress
+  generation    Int @default(0)
+  progress      Float @default(0)
+  currentStats  String? // JSON: PopulationStats
+
+  // Best result (JSON)
+  bestChromosome String? // JSON: Chromosome
+
+  // History (JSON array, limited to last 50 generations)
+  history String @default("[]") // JSON: PopulationStats[]
+
+  // Timing
+  startedAt   DateTime?
+  completedAt DateTime?
+  durationMs  Int @default(0)
+
+  // Result (JSON)
+  result String? // JSON: OptimizationResult
+  error  String?
+
+  // GARCH integration
+  volatilityRegime    String? // low, normal, high, extreme
+  volatilityAdjustments String? // JSON: VolatilityAdjustments
+  gaGarchConfig       String? // JSON: gaGarchConfig
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([botCode, status])
+  @@index([status, createdAt])
+  @@index([botType, symbol])
+}
+
+// ==================== VISION BOT TRAINING DATA ====================
+// Training data collected from Vision Bot forecasts for ML model training
+
+model VisionTrainingData {
+  id String @id @default(cuid())
+
+  // Identification
+  symbol    String // e.g., BTC/USDT
+  timestamp DateTime // When the forecast was made
+
+  // Features (JSON array of numbers)
+  features String // JSON: number[]
+
+  // Forecast data
+  signal     String // LONG, SHORT, NEUTRAL
+  confidence Float  // 0-1
+
+  // Outcome (filled after 24h)
+  actualOutcome    Float? // Actual price change after 24h
+  wasCorrect       Boolean?
+  feedbackReceived Boolean @default(false)
+
+  // Metadata
+  exchange     String @default("binance")
+  timeframe    String @default("1h")
+  dataPoints   Int @default(0)
+  mlServiceUsed Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([symbol, timestamp])
+  @@index([symbol, feedbackReceived])
+  @@index([timestamp])
+}
+
+// ==================== EXCHANGE TRANSACTION LOG ====================
+// Complete audit trail for exchange API requests/responses
+
+model ExchangeTransactionLog {
+  id              String   @id @default(cuid())
+  userId          String
+  accountId       String
+
+  // Exchange details
+  exchange         String   // binance, bybit, okx, bitget, bingx
+  marketType       String   @default("futures")  // spot, futures, inverse
+
+  // Request details
+  endpoint         String   // e.g., /fapi/v1/order
+  method          String   @default("POST")  // GET, POST, DELETE
+  requestParams   String?  // JSON of request body
+  clientOrderId   String?  // User-provided idempotency key
+
+  // Response details
+  responseStatus   Int?     // HTTP status code
+  responseBody     String?  // JSON response
+  exchangeOrderId String?  // Exchange-provided order ID
+
+  // Timing
+  requestTime    DateTime  @default(now())
+  responseTime    DateTime?
+
+  // Status
+  status          String   @default("PENDING")  // PENDING, SUCCESS, FAILED, RETRY
+  retryCount      Int     @default(0)
+  errorCode       String?
+  errorMessage     String?
+
+  // Related trade/position
+  tradeId       String?
+  positionId    String?
+
+  createdAt       DateTime @default(now())
+
+  @@index([userId, status])
+  @@index([accountId, exchange, endpoint])
+  @@index([exchange, clientOrderId])
+}
+
+// ==================== IDEMPOTENCY KEY CACHE ====================
+// Prevent duplicate order submissions
+
+model IdempotencyKey {
+  id          String   @id @default(cuid())
+  keyHash     String   @unique  // SHA-256 hash
+  key         String
+  userId      String
+
+  // Original request data
+  requestJson  String  // JSON of original request
+
+  // Result
+  orderId     String?  // Resulting order ID if success
+  status      String   @default("PENDING")  // PENDING, COMPLETED, EXPIRED
+
+  // Timing
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime
+
+  @@index([keyHash])
+  @@index([userId, status])
+  @@index([status, expiresAt])
+}
+
+// ==================== RISK SETTINGS ====================
+// User-level risk management configuration
+
+model RiskSettings {
+  id                    String   @id @default(cuid())
+  userId                String   @unique
+
+  // Daily limits
+  maxDailyLoss          Float   @default(1000)  // Max daily loss in USDT
+  maxDailyLossPercent   Float   @default(5)   // Max daily loss as % of balance
+
+  // Position limits
+  maxPositionSize       Float   @default(1000)  // Max single position in USDT
+  maxTotalExposure      Float   @default(10000) // Max total exposure in USDT
+  maxPositions         Int     @default(10)  // Max concurrent positions
+  maxLeverage          Int     @default(20)  // Max leverage allowed
+
+  // Symbol restrictions
+  blacklistedSymbols    String  @default("[]")  // JSON array
+  allowedSymbols       String  @default("[]")  // JSON array (empty = all allowed)
+
+  // Risk parameters
+  defaultStopLoss      Float   @default(10)  // Default SL %
+  defaultTakeProfit    Float   @default(20)  // Default TP %
+  minRiskRewardRatio   Float   @default(1.5) // Min R:R ratio
+
+  // Order settings
+  requireStopLoss        Boolean @default(false)  // Require SL for all orders
+  requireTakeProfit     Boolean @default(false)  // Require TP for all orders
+  requireConfirmation  Boolean @default(true)   // Require confirmation for live trades
+
+  // Kill switch
+  killSwitchEnabled    Boolean @default(false)
+  killSwitchThreshold Float   @default(20)  // % loss to trigger
+
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([userId])
+}
+
+// ==================== DAILY RISK METRICS ====================
+// Track daily PnL and risk metrics for limits
+
+model DailyRiskMetrics {
+  id                String   @id @default(cuid())
+  userId            String
+  date              DateTime  // Start of day (UTC)
+
+  // PnL tracking
+  realizedPnL       Float   @default(0)
+  unrealizedPnL     Float   @default(0)
+  totalPnL          Float   @default(0)
+  totalFees         Float   @default(0)
+
+  // Trade counts
+  totalTrades       Int     @default(0)
+  winningTrades     Int     @default(0)
+  losingTrades      Int     @default(0)
+
+  // Risk metrics
+  maxDrawdown       Float   @default(0)
+  currentDrawdown   Float   @default(0)
+  maxExposure       Float   @default(0)
+
+  // Status
+  limitHit          Boolean @default(false)  // Hit daily loss limit
+  killSwitchTriggered Boolean @default(false)
+
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([userId, date])
+  @@index([userId, date])
+}
+
+// ==================== TRADING JOURNAL ====================
+// Professional trading journal for trade analysis and improvement
+
+model JournalEntry {
+  id          String   @id @default(cuid())
+  userId      String
+
+  // Entry details
+  title       String
+  content     String   // Main journal content/notes
+
+  // Trade reference (optional link to actual trade)
+  tradeId     String?
+
+  // Market context
+  symbol      String?
+  direction   String?  // LONG or SHORT
+  marketCondition String @default("neutral") // trending, ranging, volatile, choppy, neutral
+
+  // Trade metrics
+  entryPrice  Float?
+  exitPrice   Float?
+  size        Float?
+  pnl         Float    @default(0)
+  pnlPercent  Float    @default(0)
+
+  // Analysis
+  entryQuality    Float   @default(0)  // 0-1 score
+  exitQuality     Float   @default(0)  // 0-1 score
+  riskManagement  Float   @default(0)  // 0-1 score
+
+  // Reflection
+  lessons     String   @default("[]")  // JSON array of lessons learned
+  mistakes    String   @default("[]")  // JSON array of mistakes made
+  improvements String  @default("[]")  // JSON array of improvements
+
+  // Emotion tracking
+  emotion     String   @default("neutral") // confident, neutral, fearful, greedy, anxious, hopeful
+
+  // Tags for filtering
+  tags        String   @default("[]")  // JSON array of tags
+
+  // Review status
+  reviewStatus String  @default("pending") // pending, reviewed, archived
+
+  // Trade metadata
+  confidence      Float?  // Signal confidence at entry
+  signalSource    String? // Where the trade idea came from
+  timeInTrade     Int?    // Duration in minutes
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  tradeDate   DateTime  @default(now())  // Date of the actual trade
+
+  @@index([userId, reviewStatus])
+  @@index([userId, tradeDate])
+  @@index([symbol])
+  @@index([marketCondition])
+}
+
+// Journal statistics cache for performance
+model JournalStats {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+
+  // Trade counts
+  totalEntries      Int     @default(0)
+  totalTrades       Int     @default(0)
+  winningTrades     Int     @default(0)
+  losingTrades      Int     @default(0)
+
+  // Win rate
+  winRate           Float   @default(0)
+
+  // PnL metrics
+  totalPnL          Float   @default(0)
+  avgPnL            Float   @default(0)
+  avgWin            Float   @default(0)
+  avgLoss           Float   @default(0)
+  profitFactor      Float   @default(0)
+
+  // Quality metrics
+  avgEntryQuality   Float   @default(0)
+  avgExitQuality    Float   @default(0)
+  avgRiskMgmt       Float   @default(0)
+
+  // Market condition stats (JSON)
+  byCondition       String  @default("{}")
+
+  // Emotion stats (JSON)
+  byEmotion         String  @default("{}")
+
+  // Time-based patterns (JSON)
+  byHour            String  @default("{}")
+  byDayOfWeek       String  @default("{}")
+
+  // Detected patterns (JSON)
+  patterns          String  @default("[]")
+
+  lastUpdated       DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ==================== NEWS SERVICE ====================
+// Crypto news aggregation and sentiment analysis
+
+model NewsArticle {
+  id            String   @id @default(cuid())
+  
+  // Article identification
+  externalId    String?  @unique // ID from external source
+  title         String
+  summary       String
+  content       String?
+  url           String
+  imageUrl      String?
+  
+  // Source information
+  source        String   // CoinDesk, CoinTelegraph, Decrypt, etc.
+  author        String?
+  
+  // Categorization
+  category      String   @default("general") // market, regulation, technology, trading, defi, nft, etc.
+  tags          String   @default("[]") // JSON array
+  
+  // Sentiment analysis
+  sentiment     String   @default("neutral") // bullish, bearish, neutral
+  sentimentScore Float   @default(0) // -1 to +1
+  confidence    Float    @default(0) // 0 to 1
+  
+  // Related assets
+  relatedSymbols String  @default("[]") // JSON array: ["BTC", "ETH", "SOL"]
+  
+  // Importance rating
+  importance    String   @default("medium") // low, medium, high, critical
+  
+  // Timestamps
+  publishedAt   DateTime
+  fetchedAt     DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  // Status
+  isActive      Boolean  @default(true)
+  isProcessed   Boolean  @default(false)
+  
+  @@index([source, publishedAt])
+  @@index([category, publishedAt])
+  @@index([sentiment, publishedAt])
+  @@index([importance, publishedAt])
+  @@index([isActive, publishedAt])
+}
+
+model NewsSource {
+  id            String   @id @default(cuid())
+  
+  // Source identification
+  name          String   @unique // CoinDesk, CoinTelegraph, etc.
+  displayName   String
+  url           String
+  rssUrl        String?
+  apiUrl        String?
+  
+  // Configuration
+  enabled       Boolean  @default(true)
+  fetchInterval Int      @default(30) // minutes
+  rateLimit     Int      @default(60) // requests per hour
+  
+  // Status
+  lastFetchedAt DateTime?
+  lastError     String?
+  totalFetched  Int      @default(0)
+  status        String   @default("active") // active, paused, error
+  
+  // Priority
+  priority      Int      @default(1) // 1 = highest
+  
+  // Timestamps
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@index([enabled, status])
+}
+
+model NewsAlert {
+  id            String   @id @default(cuid())
+  userId        String
+  
+  // Alert configuration
+  name          String
+  keywords      String   @default("[]") // JSON array
+  symbols       String   @default("[]") // JSON array
+  sources       String   @default("[]") // JSON array
+  categories    String   @default("[]") // JSON array
+  sentiment     String?  // bullish, bearish, neutral, or null for all
+  minImportance String   @default("medium") // minimum importance level
+  
+  // Delivery settings
+  notifyVia     String   @default("app") // app, email, telegram
+  isActive      Boolean  @default(true)
+  
+  // Last triggered
+  lastTriggeredAt DateTime?
+  triggerCount  Int      @default(0)
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@index([userId, isActive])
+}
+
+model NewsBookmark {
+  id            String   @id @default(cuid())
+  userId        String
+  articleId     String
+  
+  // Optional note
+  note          String?
+  
+  createdAt     DateTime @default(now())
+  
+  @@unique([userId, articleId])
+  @@index([userId, createdAt])
+}
+
+// ==================== BACKUP STRATEGY ====================
+// Automated backup management and recovery
+
+model BackupRecord {
+  id            String   @id @default(cuid())
+  
+  // Backup identification
+  name          String
+  description   String?
+  
+  // Backup details
+  type          String   @default("full") // full, incremental, differential
+  status        String   @default("pending") // pending, running, completed, failed, cancelled
+  
+  // File information
+  fileName      String
+  filePath      String?
+  fileSize      Float    @default(0) // bytes
+  checksum      String?  // SHA-256 hash for integrity
+  compressed    Boolean  @default(true)
+  encrypted     Boolean  @default(true)
+  
+  // Scope
+  scope         String   @default("database") // database, config, logs, all
+  tables        String   @default("[]") // JSON array of included tables
+  
+  // Scheduling
+  scheduledAt   DateTime?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  
+  // Result
+  errorMessage  String?
+  warningCount  Int      @default(0)
+  recordCount   Int      @default(0) // Number of records backed up
+  
+  // Retention
+  expiresAt     DateTime?
+  retentionDays Int      @default(30)
+  
+  // Trigger info
+  triggeredBy   String   @default("manual") // manual, scheduled, api
+  triggeredById String?  // User ID if manual
+  
+  // Metadata
+  metadata      String   @default("{}") // JSON for additional info
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@index([status, createdAt])
+  @@index([type, status])
+  @@index([expiresAt])
+}
+
+model BackupSchedule {
+  id            String   @id @default(cuid())
+  
+  // Schedule identification
+  name          String
+  description   String?
+  isActive      Boolean  @default(true)
+  
+  // Schedule configuration
+  frequency     String   @default("daily") // hourly, daily, weekly, monthly
+  cronExpression String? // Custom cron expression
+  
+  // Time settings
+  hour          Int      @default(2) // 0-23
+  minute        Int      @default(0) // 0-59
+  dayOfWeek     Int?     // 0-6 (Sunday = 0) for weekly
+  dayOfMonth    Int?     // 1-31 for monthly
+  
+  // Backup configuration
+  type          String   @default("full") // full, incremental
+  scope         String   @default("database")
+  retentionDays Int      @default(30)
+  compress      Boolean  @default(true)
+  encrypt       Boolean  @default(true)
+  
+  // Notification settings
+  notifyOnSuccess Boolean @default(true)
+  notifyOnFailure Boolean @default(true)
+  notifyChannels  String  @default("[]") // JSON: ["telegram", "email"]
+  
+  // Last run
+  lastRunAt     DateTime?
+  lastRunStatus String?
+  nextRunAt     DateTime?
+  
+  // Statistics
+  totalRuns     Int      @default(0)
+  successCount  Int      @default(0)
+  failureCount  Int      @default(0)
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@index([isActive, nextRunAt])
+}
+
+model BackupConfig {
+  id            String   @id @default(cuid())
+  
+  // General settings
+  enabled       Boolean  @default(true)
+  
+  // Storage settings
+  storageType   String   @default("local") // local, s3, gcs, azure
+  storagePath   String   @default("./backups")
+  
+  // Cloud storage config (encrypted)
+  cloudConfig   String?  // JSON with encrypted credentials
+  
+  // Retention policy
+  defaultRetentionDays Int @default(30)
+  maxBackups    Int      @default(100)
+  minFreeSpace  Float    @default(10) // GB
+  
+  // Encryption
+  encryptionEnabled Boolean @default(true)
+  encryptionKey     String? // Encrypted master key
+  
+  // Compression
+  compressionEnabled Boolean @default(true)
+  compressionLevel   Int    @default(6) // 1-9
+  
+  // Performance
+  maxConcurrentBackups Int @default(1)
+  backupTimeout        Int @default(3600) // seconds
+  
+  // Notifications
+  notificationEmail   String?
+  notificationTelegram String?
+  
+  // Statistics
+  totalBackups      Int   @default(0)
+  totalSizeBytes    Float @default(0)
+  lastBackupAt      DateTime?
+  lastSuccessfulAt  DateTime?
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+model RestoreRecord {
+  id            String   @id @default(cuid())
+  
+  // Restore identification
+  backupId      String?
+  backupName    String
+  
+  // Status
+  status        String   @default("pending") // pending, running, completed, failed, cancelled
+  
+  // Restore options
+  restoreMode   String   @default("replace") // replace, merge, new_database
+  targetScope   String   @default("database")
+  targetTables  String   @default("[]") // JSON array
+  
+  // Progress
+  startedAt     DateTime?
+  completedAt   DateTime?
+  progress      Float    @default(0) // 0-100
+  
+  // Result
+  recordsRestored Int    @default(0)
+  tablesRestored  Int    @default(0)
+  errorMessage    String?
+  
+  // Trigger
+  triggeredBy   String   @default("manual")
+  triggeredById String?
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@index([status, createdAt])
+}
+
+// ==================== INSTITUTIONAL BOTS ====================
+
+// Spectrum Bot - Price Range/Pattern Recognition bot
+model SpectrumBot {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId    String?
+  account      Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  
+  name         String
+  isActive     Boolean  @default(false)
+  
+  // Core bot logic
+  algorithm    String   @default("SPECTRUM") // SPECTRUM = Price Range Recognition
+  
+  // Trading configuration
+  symbol       String   @default("BTCUSDT")
+  leverage     Float    @default(1)
+  maxPositionSize Float @default(100)
+  
+  // Performance tracking
+  totalProfit  Float    @default(0)
+  totalTrades  Int      @default(0)
+  winRate      Float    @default(0)
+  maxDrawdown  Float    @default(0)
+  
+  // Configuration
+  configJson   String?  @default("{}")
+  
+  // Status
+  status       String   @default("stopped") // stopped, running, paused, error
+  lastError    String?
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  @@index([userId, isActive])
+  @@index([userId, status])
+}
+
+// Reed Bot - Stationary Algorithm (mean reversion with statistical analysis)
+model ReedBot {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId    String?
+  account      Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  
+  name         String
+  isActive     Boolean  @default(false)
+  
+  // Core bot logic
+  algorithm    String   @default("STA") // STA = Stationary Algorithm
+  
+  // Trading configuration
+  symbol       String   @default("BTCUSDT")
+  leverage     Float    @default(1)
+  lookbackPeriod Int    @default(20)
+  deviationThreshold Float @default(2.0)
+  
+  // Performance tracking
+  totalProfit  Float    @default(0)
+  totalTrades  Int      @default(0)
+  winRate      Float    @default(0)
+  
+  // Configuration
+  configJson   String?  @default("{}")
+  
+  // Status
+  status       String   @default("stopped")
+  lastError    String?
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  @@index([userId, isActive])
+  @@index([userId, status])
+}
+
+// Architect Bot - Market Maker algorithm
+model ArchitectBot {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId    String?
+  account      Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  
+  name         String
+  isActive     Boolean  @default(false)
+  
+  // Core bot logic
+  algorithm    String   @default("MM") // MM = Market Maker
+  
+  // Trading configuration
+  symbol       String   @default("BTCUSDT")
+  leverage     Float    @default(1)
+  
+  // Inventory management
+  inventorySize   Float @default(0)
+  targetInventory Float @default(0)
+  maxInventory    Float @default(1000)
+  
+  // Spread settings
+  baseSpreadBps   Int   @default(10) // Basis points
+  minSpreadBps    Int   @default(5)
+  
+  // Performance tracking
+  totalProfit  Float    @default(0)
+  fillRate     Float    @default(0)
+  avgSpread    Float    @default(0)
+  totalTrades  Int      @default(0)
+  
+  // Configuration
+  configJson   String?  @default("{}")
+  
+  // Status
+  status       String   @default("stopped")
+  lastError    String?
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  @@index([userId, isActive])
+  @@index([userId, status])
+}
+
+// Equilibrist Bot - Mean Reversion strategy
+model EquilibristBot {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId    String?
+  account      Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  
+  name         String
+  isActive     Boolean  @default(false)
+  
+  // Core bot logic
+  algorithm    String   @default("MR") // MR = Mean Reversion
+  
+  // Trading configuration
+  symbol       String   @default("BTCUSDT")
+  leverage     Float    @default(1)
+  
+  // Strategy params
+  lookbackPeriod   Int     @default(14)
+  thresholdPercent Float   @default(5.0)
+  rsiPeriod        Int     @default(14)
+  rsiOverbought    Int     @default(70)
+  rsiOversold      Int     @default(30)
+  
+  // Performance tracking
+  totalProfit  Float    @default(0)
+  signalCount  Int      @default(0)
+  accuracy     Float    @default(0)
+  totalTrades  Int      @default(0)
+  
+  // Configuration
+  configJson   String?  @default("{}")
+  
+  // Status
+  status       String   @default("stopped")
+  lastError    String?
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  @@index([userId, isActive])
+  @@index([userId, status])
+}
+
+// Kron Bot - Trend Following strategy
+model KronBot {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId    String?
+  account      Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  
+  name         String
+  isActive     Boolean  @default(false)
+  
+  // Core bot logic
+  algorithm    String   @default("TRF") // TRF = Trend Following
+  
+  // Trading configuration
+  symbol       String   @default("BTCUSDT")
+  leverage     Float    @default(1)
+  
+  // Trend detection
+  maFastLength    Int     @default(12)
+  maSlowLength    Int     @default(26)
+  signalLineLength Int    @default(9)
+  adxThreshold    Float   @default(25.0)
+  
+  // Performance tracking
+  totalProfit     Float    @default(0)
+  trendAccuracy   Float    @default(0)
+  drawdown        Float    @default(0)
+  totalTrades     Int      @default(0)
+  
+  // Configuration
+  configJson   String?  @default("{}")
+  
+  // Status
+  status       String   @default("stopped")
+  lastError    String?
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  @@index([userId, isActive])
+  @@index([userId, status])
+}
+
+// Bot Performance Summary - Aggregated metrics for all bot types
+model BotPerformanceSummary {
+  id              String   @id @default(cuid())
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  botType         String   // GRID, DCA, BB, SPECTRUM, REED, ARCHITECT, EQUILIBRIST, KRON, etc.
+  botInstanceId   String   // Links to specific bot instance
+  
+  // Aggregated metrics
+  totalSignals    Int      @default(0)
+  successfulSignals Int    @default(0)
+  failedSignals   Int      @default(0)
+  accuracy        Float    @default(0)
+  
+  // Financial metrics
+  avgPnl          Float    @default(0)
+  avgPnlPercent   Float    @default(0)
+  totalPnl        Float    @default(0)
+  maxDrawdown     Float    @default(0)
+  
+  // Condition analysis
+  bestConditions  String?  // JSON: ["high_volume", "low_volatility"]
+  worstConditions String?  // JSON: ["whipsaw", "gap_risk"]
+  
+  // Time tracking
+  totalRuntimeHours Float  @default(0)
+  lastTradeAt     DateTime?
+  
+  lastUpdated     DateTime @default(now())
+  
+  @@unique([botType, botInstanceId])
+  @@index([userId, botType])
+}
+
+// ==================== NOTIFICATIONS ====================
+
+// Notification history and tracking
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Notification type and category
+  type      String   // ORDER_PLACED, ORDER_FILLED, POSITION_OPENED, POSITION_CLOSED, TP_HIT, SL_HIT, ERROR, ALERT, DAILY_SUMMARY
+  category  String   // TRADE, SYSTEM, ALERT, MARKETING
+  
+  // Content
+  title     String
+  message   String
+  data      String?  // JSON: additional data specific to notification type
+
+  // Priority and delivery
+  priority  String   @default("normal") // critical, high, normal, low
+
+  // Channel delivery status
+  telegramSent    Boolean   @default(false)
+  telegramSentAt  DateTime?
+  inAppSent       Boolean   @default(false)
+  inAppSentAt     DateTime?
+  emailSent       Boolean   @default(false)
+  emailSentAt     DateTime?
+
+  // User interaction
+  read            Boolean   @default(false)
+  readAt          DateTime?
+  clicked         Boolean   @default(false)
+  clickedAt       DateTime?
+
+  // Related entities
+  tradeId         String?
+  positionId      String?
+  signalId        String?
+
+  // Error tracking
+  sendError       String?
+
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([userId, read])
+  @@index([type, createdAt])
+  @@index([priority, createdAt])
+}
+
+// User notification preferences
+model NotificationPreference {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Channel toggles
+  telegramEnabled   Boolean @default(true)
+  inAppEnabled      Boolean @default(true)
+  emailEnabled      Boolean @default(false) // Email disabled by default (stub)
+
+  // Trade notifications
+  orderPlaced       Boolean @default(true)
+  orderFilled       Boolean @default(true)
+  positionOpened    Boolean @default(true)
+  positionClosed    Boolean @default(true)
+  tpHit             Boolean @default(true)
+  slHit             Boolean @default(true)
+  
+  // System notifications
+  systemErrors      Boolean @default(true)
+  systemAlerts      Boolean @default(true)
+  
+  // Summary notifications
+  dailySummary      Boolean @default(false)
+  weeklySummary     Boolean @default(false)
+  
+  // Rate limiting settings
+  maxNotificationsPerHour Int      @default(20)
+  quietHoursStart         String?  // e.g., "22:00"
+  quietHoursEnd           String?  // e.g., "08:00"
+  quietHoursEnabled       Boolean  @default(false)
+
+  // Minimum priority to notify
+  minPriority       String  @default("normal") // critical, high, normal, low
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([userId])
+}
+
+// Notification templates for customization
+model NotificationTemplate {
+  id          String   @id @default(cuid())
+  
+  // Template identification
+  type        String   @unique // ORDER_PLACED, ORDER_FILLED, etc.
+  category    String   // TRADE, SYSTEM, ALERT
+
+  // Template content with placeholders
+  title       String   // e.g., "Order Placed: {{symbol}} {{direction}}"
+  message     String   // e.g., "Your {{direction}} order for {{symbol}} has been placed at {{price}}"
+  
+  // Channel-specific templates
+  telegramTemplate String?  // Markdown-formatted template for Telegram
+  emailSubject     String?  // Subject line for email
+  emailBody        String?  // HTML body for email
+
+  // Template metadata
+  isActive    Boolean  @default(true)
+  description String?  // Human-readable description
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([type, isActive])
+}
+
+// ==================== LOGOS SELF-LEARNING MODELS ====================
+
+// LogosSignalOutcome - Tracks prediction vs actual outcome for signals
+model LogosSignalOutcome {
+  id            String   @id @default(cuid())
+  
+  // Signal identification
+  signalId      String   @unique // Reference to the aggregated signal
+  timestamp     DateTime @default(now())
+  
+  // Market context
+  symbol        String
+  exchange      String   @default("binance")
+  direction     String   // LONG, SHORT, NEUTRAL
+  
+  // Prediction details
+  predictedConfidence Float
+  predictedEntry      Float?
+  predictedSL         Float?
+  predictedTP         Float?
+  consensus           Float
+  participatingBots   String  // JSON array of bot codes
+  
+  // Actual outcome
+  actualEntry   Float?
+  actualExit    Float?
+  exitTime      DateTime?
+  outcome       String?  // WIN, LOSS, BREAKEVEN, PENDING
+  pnlPercent    Float    @default(0)
+  pnlAbsolute   Float    @default(0)
+  
+  // Market conditions at signal time
+  marketRegime  String?  // trending, ranging, volatile
+  volatility    Float?
+  volume        Float?
+  
+  // Contribution tracking
+  contributions String? // JSON: [{botCode, direction, confidence, weight, contribution}]
+  
+  // Learning flags
+  processed     Boolean  @default(false)
+  learned       Boolean  @default(false)
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  @@index([symbol, timestamp])
+  @@index([outcome, processed])
+  @@index([timestamp])
+}
+
+// LogosBotPerformance - Per-bot performance metrics for LOGOS
+model LogosBotPerformance {
+  id              String   @id @default(cuid())
+  botCode         String   @unique
+  
+  // Overall metrics
+  totalSignals    Int      @default(0)
+  correctSignals  Int      @default(0)
+  incorrectSignals Int     @default(0)
+  neutralSignals  Int      @default(0)
+  
+  // Accuracy metrics
+  overallAccuracy Float    @default(0.5)
+  longAccuracy    Float    @default(0.5)
+  shortAccuracy   Float    @default(0.5)
+  
+  // Performance by direction
+  longSignals     Int      @default(0)
+  shortSignals    Int      @default(0)
+  correctLongs    Int      @default(0)
+  correctShorts   Int      @default(0)
+  
+  // Confidence calibration
+  avgConfidence   Float    @default(0.5)
+  confidenceCalibration Float @default(1.0) // Ratio of predicted vs actual
+  
+  // Weight tracking
+  currentWeight   Float    @default(1.0)
+  previousWeight  Float    @default(1.0)
+  weightHistory   String?  // JSON array of weight changes
+  
+  // Performance by regime
+  trendingAccuracy Float   @default(0.5)
+  rangingAccuracy  Float   @default(0.5)
+  volatileAccuracy Float   @default(0.5)
+  
+  // Performance by symbol (top performers)
+  topSymbols      String?  // JSON: [{symbol, accuracy, count}]
+  worstSymbols    String?  // JSON: [{symbol, accuracy, count}]
+  
+  // Rolling metrics (last N signals)
+  rollingAccuracy Float    @default(0.5)
+  rollingWindow   String?  // JSON array of recent outcomes
+  
+  // Degradation detection
+  degradationScore Float   @default(0)
+  lastDegradationCheck DateTime?
+  
+  // Timestamps
+  lastSignalTime  DateTime?
+  lastOutcomeTime DateTime?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@index([botCode])
+  @@index([overallAccuracy])
+}
+
+// LogosLearningConfig - Configuration for the learning system
+model LogosLearningConfig {
+  id              String   @id @default("logos_learning_config")
+  
+  // Weight adjustment settings
+  weightAdjustmentRate Float @default(0.02) // How much to adjust weight per outcome
+  minBotWeight        Float @default(0.1)
+  maxBotWeight        Float @default(2.0)
+  weightSmoothing     Float @default(0.3) // EMA smoothing factor
+  
+  // Rolling window settings
+  rollingWindowSize   Int    @default(50)  // Number of signals for rolling metrics
+  degradationThreshold Float @default(0.15) // Accuracy drop threshold
+  degradationWindow   Int    @default(20)  // Window for degradation detection
+  
+  // A/B Testing settings
+  abTestingEnabled    Boolean @default(true)
+  abTestSampleSize    Int     @default(100)
+  abTestConfidenceLevel Float @default(0.95)
+  
+  // Feedback loop settings
+  minSamplesForAdjustment Int @default(10)
+  confidenceThreshold Float @default(0.7)
+  
+  // Category weights (base weights for bot categories)
+  operationalWeight   Float @default(1.0)
+  institutionalWeight Float @default(1.2)
+  frequencyWeight     Float @default(0.9)
+  
+  // Learning flags
+  autoRecalibration   Boolean @default(true)
+  recalibrationInterval Int @default(24) // Hours
+  
+  // Last calibration
+  lastCalibration     DateTime?
+  calibrationHistory  String? // JSON array of calibration events
+  
+  // Version
+  version             Int    @default(1)
+  
+  updatedAt           DateTime @updatedAt
+}
+
+// LogosABTest - A/B testing for strategy variations
+model LogosABTest {
+  id              String   @id @default(cuid())
+  
+  // Test identification
+  testName        String
+  testType        String   // WEIGHT_VARIATION, THRESHOLD_VARIATION, ENSEMBLE_VARIATION
+  status          String   @default("RUNNING") // RUNNING, COMPLETED, CANCELLED
+  
+  // Variants
+  variantA        String   // JSON: configuration for variant A
+  variantB        String   // JSON: configuration for variant B
+  
+  // Sample tracking
+  variantASamples Int      @default(0)
+  variantBSamples Int      @default(0)
+  
+  // Results
+  variantAWins    Int      @default(0)
+  variantALosses  Int      @default(0)
+  variantAPnl     Float    @default(0)
+  variantAAccuracy Float   @default(0)
+  
+  variantBWins    Int      @default(0)
+  variantBLosses  Int      @default(0)
+  variantBPnl     Float    @default(0)
+  variantBAccuracy Float   @default(0)
+  
+  // Statistical significance
+  pValue          Float?
+  significanceReached Boolean @default(false)
+  
+  // Timing
+  startedAt       DateTime @default(now())
+  completedAt     DateTime?
+  
+  // Winning variant
+  winningVariant  String?  // A, B, or NULL (no significant difference)
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  @@index([status, startedAt])
+}
+
+// LogosFeedbackEntry - Individual feedback entries for pattern analysis
+model LogosFeedbackEntry {
+  id              String   @id @default(cuid())
+  outcomeId       String   // Reference to LogosSignalOutcome
+  
+  // Pattern identification
+  patternType     String?  // WINNING, LOSING
+  patternSignature String? // Hash of pattern characteristics
+  
+  // Pattern characteristics
+  botAgreement    Float?   // How many bots agreed
+  confidenceRange Float?   // Range of confidences
+  regimeMatch     Boolean? // Did regime match expected
+  
+  // Improvement suggestions
+  suggestion      String?  // JSON: improvement suggestions
+  suggestionType  String?  // WEIGHT_ADJUST, THRESHOLD_CHANGE, REGIME_FILTER
+  
+  // Implementation status
+  implemented     Boolean  @default(false)
+  implementedAt   DateTime?
+  
+  createdAt       DateTime @default(now())
+  
+  @@index([patternType, createdAt])
+  @@index([outcomeId])
+}
+
+
+// ==================== PAPER TRADING ====================
+// Virtual trading simulation for PAPER account type
+
+model PaperAccount {
+  id        String @id @default(cuid())
+  accountId String @unique
+  account   Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  
+  // Initial balance configuration
+  initialBalanceCurrency String @default("USDT") // USDT, USDC, USD, BTC, ETH
+  initialBalanceAmount   Float  @default(10000)  // Initial amount
+  
+  // Current balances (JSON: {"USDT": 8500.50, "BTC": 0.15, "ETH": 1.2})
+  currentBalances String @default("{}")
+  
+  // Trading settings
+  leverage        Int     @default(1)
+  marginMode      String  @default("ISOLATED")
+  hedgeMode       Boolean @default(false)
+  takerFeeRate    Float   @default(0.0004)
+  makerFeeRate    Float   @default(0.0002)
+  slippagePercent Float   @default(0.0005)
+  
+  // Trading limits
+  maxPositionSize   Float?
+  maxOpenPositions  Int    @default(10)
+  maxLeverage       Int    @default(20)
+  
+  // Performance tracking
+  totalTrades       Int   @default(0)
+  winningTrades     Int   @default(0)
+  losingTrades      Int   @default(0)
+  totalPnL          Float @default(0)
+  totalFees         Float @default(0)
+  totalRealizedPnL  Float @default(0)
+  peakBalance       Float @default(0)
+  maxDrawdown       Float @default(0)
+  
+  // Status
+  isReset           Boolean @default(false)
+  resetAt           DateTime?
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  paperOrders    PaperOrder[]
+  paperPositions PaperPosition[]
+  balanceHistory PaperBalanceHistory[]
+  
+  @@index([accountId])
+}
+
+model PaperOrder {
+  id             String @id @default(cuid())
+  paperAccountId String
+  paperAccount   PaperAccount @relation(fields: [paperAccountId], references: [id], onDelete: Cascade)
+  
+  clientOrderId  String @unique
+  exchangeOrderId String?
+  
+  symbol     String
+  marketType String @default("FUTURES")
+  
+  side       String
+  direction  String?
+  orderType  String
+  
+  price      Float?
+  quantity   Float
+  stopPrice  Float?
+  
+  status       String @default("PENDING")
+  filledQty    Float @default(0)
+  avgFillPrice Float?
+  
+  fee        Float @default(0)
+  feeAsset   String?
+  quoteQty   Float @default(0)
+  
+  stopLoss   Float?
+  takeProfit Float?
+  
+  positionId String?
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  triggeredAt DateTime?
+  filledAt    DateTime?
+  cancelledAt DateTime?
+  expiredAt   DateTime?
+  
+  reduceOnly    Boolean @default(false)
+  closePosition Boolean @default(false)
+  timeInForce   String @default("GTC")
+  
+  rejectReason String?
+  
+  position PaperPosition? @relation(fields: [positionId], references: [id])
+  
+  @@index([paperAccountId, status])
+  @@index([paperAccountId, symbol])
+  @@index([status, createdAt])
+}
+
+model PaperPosition {
+  id             String @id @default(cuid())
+  paperAccountId String
+  paperAccount   PaperAccount @relation(fields: [paperAccountId], references: [id], onDelete: Cascade)
+  
+  symbol     String
+  marketType String @default("FUTURES")
+  
+  direction String
+  status    String @default("OPEN")
+  
+  quantity   Float
+  entryPrice Float
+  leverage   Int @default(1)
+  marginMode String @default("ISOLATED")
+  margin     Float
+  
+  currentPrice Float @default(0)
+  unrealizedPnl Float @default(0)
+  unrealizedPnlPercent Float @default(0)
+  liquidationPrice Float?
+  
+  stopLoss       Float?
+  takeProfit     Float?
+  trailingStop   String?
+  trailingActivated Boolean @default(false)
+  highestPrice   Float?
+  lowestPrice    Float?
+  
+  totalFundingPaid Float @default(0)
+  totalFundingReceived Float @default(0)
+  lastFundingTime DateTime?
+  
+  realizedPnl Float @default(0)
+  realizedPnlPercent Float @default(0)
+  totalFees Float @default(0)
+  
+  closePrice Float?
+  closeReason String?
+  
+  hedgePositionId String?
+  
+  openedAt DateTime @default(now())
+  closedAt DateTime?
+  updatedAt DateTime @updatedAt
+  
+  orders PaperOrder[]
+  
+  @@unique([paperAccountId, symbol, direction, status])
+  @@index([paperAccountId, status])
+  @@index([paperAccountId, symbol])
+}
+
+model PaperBalanceHistory {
+  id             String @id @default(cuid())
+  paperAccountId String
+  paperAccount   PaperAccount @relation(fields: [paperAccountId], references: [id], onDelete: Cascade)
+  
+  timestamp DateTime @default(now())
+  
+  balances String
+  
+  equityUsd Float @default(0)
+  
+  unrealizedPnl Float @default(0)
+  realizedPnl Float @default(0)
+  dailyPnL Float @default(0)
+  
+  changeReason String?
+  changeDetails String?
+  
+  orderId String?
+  positionId String?
+  
+  createdAt DateTime @default(now())
+  
+  @@index([paperAccountId, timestamp])
+}
