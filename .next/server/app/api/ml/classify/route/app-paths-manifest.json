@@ -1,0 +1,3 @@
+{
+  "/api/ml/classify/route": "app/api/ml/classify/route.js"
+}

@@ -1,0 +1,3 @@
+{
+  "/api/cron/position-sync/route": "app/api/cron/position-sync/route.js"
+}

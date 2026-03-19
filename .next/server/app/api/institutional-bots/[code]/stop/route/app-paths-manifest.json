@@ -1,0 +1,3 @@
+{
+  "/api/institutional-bots/[code]/stop/route": "app/api/institutional-bots/[code]/stop/route.js"
+}

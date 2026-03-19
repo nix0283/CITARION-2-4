@@ -1,0 +1,3 @@
+{
+  "/api/webhook/tradingview/route": "app/api/webhook/tradingview/route.js"
+}

@@ -1,0 +1,11 @@
+var R=require("../../../chunks/[turbopack]_runtime.js")("server/app/api/risk/route.js")
+R.c("server/chunks/[root-of-the-server]__94b12843._.js")
+R.c("server/chunks/src_lib_volatility_garch-integration-service_ts_2899bc0d._.js")
+R.c("server/chunks/node_modules_next_dist_esm_build_templates_app-route_eb18f7f8.js")
+R.c("server/chunks/[root-of-the-server]__5b6d195b._.js")
+R.c("server/chunks/[root-of-the-server]__e3ecfd17._.js")
+R.c("server/chunks/node_modules_next_1402a1da._.js")
+R.c("server/chunks/src_lib_risk-management_risk-service_ts_9efb2128._.js")
+R.c("server/chunks/_next-internal_server_app_api_risk_route_actions_beca4ca0.js")
+R.m(553169)
+module.exports=R.m(553169).exports

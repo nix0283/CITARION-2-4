@@ -1,0 +1,3 @@
+{
+  "/api/auto-trading/execute/route": "app/api/auto-trading/execute/route.js"
+}

@@ -1,0 +1,34 @@
+module.exports=[102434,e=>{"use strict";async function t(e,i,o={}){try{let t=`${function(){let e=process.env.TELEGRAM_BOT_TOKEN;if(!e)throw Error("TELEGRAM_BOT_TOKEN is not configured");return`https://api.telegram.org/bot${e}`}()}/sendMessage`,r=await fetch(t,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({chat_id:e,text:i,parse_mode:o.parse_mode||"Markdown",disable_notification:o.disable_notification||!1,reply_to_message_id:o.reply_to_message_id,reply_markup:o.reply_markup})}),a=await r.json();if(!a.ok)return console.error("Telegram API error:",a.description),{success:!1,error:a.description};return{success:!0,messageId:a.result.message_id}}catch(e){return console.error("Send message error:",e),{success:!1,error:e instanceof Error?e.message:"Unknown error"}}}e.i(843793),e.i(288520),e.i(405371),e.i(530609);let i=new Map,o=new Set;function r(e,t,o){return i.set(e,{id:e,callback:t,filter:o}),()=>{i.delete(e)}}function a(e){o.add(e)}function n(e){o.delete(e)}function s(){return Array.from(o)}async function c(e){if(0===o.size){let e=process.env.TELEGRAM_CHAT_ID;e&&o.add(parseInt(e))}if(0===o.size)return void console.log("[NotificationService] No Telegram chats subscribed");let i={SIGNAL_RECEIVED:"📡",SIGNAL_PARSED:"📝",ORDER_OPENED:"📋",ORDER_FILLED:"✅",ORDER_PARTIAL:"🔄",ORDER_REJECTED:"❌",TP_HIT:"🎯",TP_PARTIAL:"🎯",SL_HIT:"🛑",POSITION_OPENED:"✅",POSITION_CLOSED:"🚪",POSITION_UPDATED:"🔄",LIQUIDATION_WARNING:"⚠️",BALANCE_LOW:"💰",SYSTEM_ERROR:"❌",EXTERNAL_POSITION_DETECTED:"🔍",EXTERNAL_POSITION_ADOPTED:"✅",EXTERNAL_POSITION_IGNORED:"🚫",ESCORT_REQUEST:"🔔",ESCORT_STARTED:"✅",ESCORT_DECLINED:"❌",TRACKING_REQUEST:"📍"}[e.type]||"📢",r=`${i} *${L(e.title)}*
+
+${L(e.message)}`,a=Array.from(o).map(async e=>{try{await t(e,r,{parse_mode:"Markdown"})}catch(t){console.error(`[NotificationService] Failed to send to chat ${e}:`,t)}});await Promise.allSettled(a)}async function l(e){let t=Array.from(i.values()).map(async t=>{try{if(t.filter&&!t.filter(e))return;await t.callback(e)}catch(e){console.error(`[NotificationService] Subscriber ${t.id} error:`,e)}});await Promise.allSettled(t),await u(e)}async function $(e){await Promise.all([c(e),l(e)])}async function E(e,t,i,o,r=!0){let a=r?"[DEMO] ":"",n="LONG"===i?"🟢":"🔴";await $({type:"SIGNAL_RECEIVED",title:`${a}📡 New Signal #${e}`,message:`${n} ${t} ${i}
+Source: ${o}`,data:{signalId:e,symbol:t,direction:i,source:o,isDemo:r},priority:"normal"})}async function d(e,t,i,o,r,a,n=!0){let s=n?"[DEMO] ":"",c="LONG"===i?"🟢":"🔴";await $({type:"POSITION_OPENED",title:`${s}✅ Position Opened`,message:`#${e} ${c} ${t} ${i}
+Entry: $${o.toLocaleString()}
+Size: ${a.toFixed(6)}
+Leverage: ${r}x`,data:{signalId:e,symbol:t,direction:i,entryPrice:o,leverage:r,amount:a,isDemo:n},priority:"normal"})}async function y(e,t,i,o,r,a=!0){let n=a?"[DEMO] ":"",s="LONG"===i?"🟢":"🔴",c=r>=100?"fully filled":`filled ${r.toFixed(0)}%`;await $({type:r>=100?"ORDER_FILLED":"ORDER_PARTIAL",title:`${n}📋 Order ${c}`,message:`#${e} ${s} ${t} ${i}
+Entry: $${o.toLocaleString()}
+Fill: ${r.toFixed(0)}%`,data:{signalId:e,symbol:t,direction:i,entryPrice:o,fillPercentage:r,isDemo:a},priority:"normal"})}async function T(e,t,i,o,r,a,n,s=!0){let c=s?"[DEMO] ":"",l="LONG"===i?"🟢":"🔴",E=a>=0?"+":"",d=n>=100?"":` (${n}%)`;await $({type:n>=100?"TP_HIT":"TP_PARTIAL",title:`${c}🎯 Take Profit ${o}${d}`,message:`#${e} ${l} ${t} ${i}
+TP${o}: $${r.toLocaleString()}
+PnL: ${E}$${a.toFixed(2)}`,data:{signalId:e,symbol:t,direction:i,tpIndex:o,tpPrice:r,pnl:a,percentage:n,isDemo:s},priority:"high"})}async function O(e,t,i,o,r,a=!0){let n=a?"[DEMO] ":"",s="LONG"===i?"🔴":"🟢",c=r>=0?"+":"";await $({type:"SL_HIT",title:`${n}🛑 Stop Loss Triggered`,message:`#${e} ${s} ${t} ${i}
+SL: $${o.toLocaleString()}
+PnL: ${c}$${r.toFixed(2)}`,data:{signalId:e,symbol:t,direction:i,slPrice:o,pnl:r,isDemo:a},priority:"high"})}async function _(e,t,i,o,r,a,n=!0){let s=n?"[DEMO] ":"",c=r>=0?"+":"",l=r>=0?"📈":"📉";await $({type:"POSITION_CLOSED",title:`${s}🚪 Position Closed`,message:`#${e} ${t} ${i}
+Exit: $${o.toLocaleString()}
+${l} PnL: ${c}$${r.toFixed(2)}
+Reason: ${a}`,data:{signalId:e,symbol:t,direction:i,exitPrice:o,pnl:r,reason:a,isDemo:n},priority:"normal"})}async function f(e,t,i){await $({type:"SYSTEM_ERROR",title:`❌ ${e}`,message:i?`${t}
+
+Error: ${i.message}`:t,data:{error:i?.message,stack:i?.stack},priority:"critical"})}async function p(e,t,i,r,a,n,s,c,$,E,d){let y,T="LONG"===i?"🟢":"🔴",O=E?`
+PnL: ${E>=0?"+":""}$${E.toFixed(2)}`:"",_=`🔍 *Обнаружена внешняя позиция*
+
+${T} *${t}* ${i}
+Exchange: ${r} (${"spot"===a?"SPOT":"FUTURES"})
+Entry: $${n.toLocaleString()}
+Amount: ${s.toFixed(6)} ($${c.toFixed(2)})
+Leverage: ${$}x${O}
+
+📋 Сопровождать позицию?`;if(await l({type:"EXTERNAL_POSITION_DETECTED",title:"🔍 External Position Detected",message:`${t} ${i} on ${r}
+Entry: $${n.toLocaleString()}`,data:{externalPositionId:e,symbol:t,direction:i,exchangeName:r,requiresAction:!0},priority:"high"}),0===o.size){let e=process.env.TELEGRAM_CHAT_ID;e&&o.add(parseInt(e))}if(0===o.size)return{success:!1};for(let e of Array.from(o))try{let t=`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`,i={chat_id:e,text:_,parse_mode:"Markdown"};d?.inlineKeyboard&&(i.reply_markup={inline_keyboard:d.inlineKeyboard});let o=await fetch(t,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(i)}),r=await o.json();r.ok&&(y=r.result.message_id)}catch(e){console.error("[NotificationService] Failed to send to chat:",e)}return{success:!0,messageId:y}}async function S(e,t,i,o,r){let a="LONG"===t?"🟢":"🔴",n=`${a} *${e}* ${t}
+Now tracking with TP/SL`;o&&(n+=`
+SL: $${o.toLocaleString()}`),r&&(n+=`
+TP: $${r.toLocaleString()}`),await $({type:"EXTERNAL_POSITION_ADOPTED",title:"✅ Position Adopted",message:n,data:{positionId:i,symbol:e,direction:t},priority:"normal"})}async function g(e,t){await $({type:"EXTERNAL_POSITION_IGNORED",title:"🚫 Position Ignored",message:`${"LONG"===t?"🟢":"🔴"} ${e} ${t}
+Not tracking this position`,priority:"low"})}function L(e){return e.replace(/[_*[\]()`~>#\+\-=|{}.!]/g,"\\$&")}async function u(e){try{console.log(`[Notification] [${e.type}] ${e.title}: ${e.message}`)}catch(e){console.error("[NotificationService] Failed to save history:",e)}}e.s(["getSubscribedChats",()=>s,"notifyAll",()=>$,"notifyError",()=>f,"notifyExternalPositionAdopted",()=>S,"notifyExternalPositionDetected",()=>p,"notifyExternalPositionIgnored",()=>g,"notifyOrderFilled",()=>y,"notifyPositionClosed",()=>_,"notifyPositionOpened",()=>d,"notifySignalReceived",()=>E,"notifyStopLoss",()=>O,"notifyTakeProfit",()=>T,"notifyTelegram",()=>c,"notifyUI",()=>l,"subscribeTelegramChat",()=>a,"subscribeToNotifications",()=>r,"unsubscribeTelegramChat",()=>n],102434)}];
+
+//# sourceMappingURL=src_lib_notification-service_ts_ce339ab1._.js.map

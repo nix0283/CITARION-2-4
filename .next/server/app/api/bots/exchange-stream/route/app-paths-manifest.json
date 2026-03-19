@@ -1,0 +1,3 @@
+{
+  "/api/bots/exchange-stream/route": "app/api/bots/exchange-stream/route.js"
+}

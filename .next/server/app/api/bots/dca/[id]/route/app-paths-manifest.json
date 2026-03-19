@@ -1,0 +1,3 @@
+{
+  "/api/bots/dca/[id]/route": "app/api/bots/dca/[id]/route.js"
+}

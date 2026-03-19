@@ -1,0 +1,3 @@
+{
+  "/api/trading/unified/close/route": "app/api/trading/unified/close/route.js"
+}

@@ -1,0 +1,3 @@
+{
+  "/api/rl/predict/route": "app/api/rl/predict/route.js"
+}

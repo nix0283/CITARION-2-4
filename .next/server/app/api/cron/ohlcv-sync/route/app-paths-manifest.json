@@ -1,0 +1,3 @@
+{
+  "/api/cron/ohlcv-sync/route": "app/api/cron/ohlcv-sync/route.js"
+}

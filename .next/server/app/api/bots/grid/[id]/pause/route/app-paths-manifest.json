@@ -1,0 +1,3 @@
+{
+  "/api/bots/grid/[id]/pause/route": "app/api/bots/grid/[id]/pause/route.js"
+}

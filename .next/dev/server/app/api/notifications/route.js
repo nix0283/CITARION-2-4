@@ -1,0 +1,10 @@
+var R=require("../../../chunks/[turbopack]_runtime.js")("server/app/api/notifications/route.js")
+R.c("server/chunks/[root-of-the-server]__5b931fa5._.js")
+R.c("server/chunks/node_modules_next_dist_aaba4ff4._.js")
+R.c("server/chunks/node_modules_@opentelemetry_api_build_esm_7e8f41ca._.js")
+R.c("server/chunks/node_modules_telegraf_lib_4961c55e._.js")
+R.c("server/chunks/node_modules_tr46_3e4df63f._.js")
+R.c("server/chunks/[root-of-the-server]__c22d170f._.js")
+R.c("server/chunks/_next-internal_server_app_api_notifications_route_actions_850cb780.js")
+R.m("[project]/node_modules/next/dist/esm/build/templates/app-route.js { INNER_APP_ROUTE => \"[project]/src/app/api/notifications/route.ts [app-route] (ecmascript)\" } [app-route] (ecmascript)")
+module.exports=R.m("[project]/node_modules/next/dist/esm/build/templates/app-route.js { INNER_APP_ROUTE => \"[project]/src/app/api/notifications/route.ts [app-route] (ecmascript)\" } [app-route] (ecmascript)").exports

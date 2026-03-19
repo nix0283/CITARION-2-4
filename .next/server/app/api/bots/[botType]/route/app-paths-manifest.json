@@ -1,0 +1,3 @@
+{
+  "/api/bots/[botType]/route": "app/api/bots/[botType]/route.js"
+}

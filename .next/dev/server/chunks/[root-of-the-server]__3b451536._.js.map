@@ -1,0 +1,6 @@
+{
+  "version": 3,
+  "sources": [],
+  "sections": [
+    {"offset": {"line": 40, "column": 0}, "map": {"version":3,"sources":["file:///home/z/my-project/src/app/api/funding/live/route.ts"],"sourcesContent":["/**\n * Funding Rates API Proxy\n * Proxies requests to funding-service mini-service on port 3010\n * GET /api/funding/live\n */\n\nimport { NextResponse } from \"next/server\";\n\nexport async function GET() {\n  try {\n    const response = await fetch(\"http://localhost:3010/rates\");\n    const data = await response.json();\n    return NextResponse.json(data);\n  } catch (error) {\n    console.error(\"[Funding Proxy] Error:\", error);\n    return NextResponse.json(\n      {\n        success: false,\n        rates: [],\n        error: \"Failed to connect to funding service\",\n        message: \"Funding service unavailable\"\n      },\n      { status: 503 }\n    );\n  }\n}\n"],"names":[],"mappings":";;;;AAAA;;;;CAIC,GAED;;AAEO,eAAe;IACpB,IAAI;QACF,MAAM,WAAW,MAAM,MAAM;QAC7B,MAAM,OAAO,MAAM,SAAS,IAAI;QAChC,OAAO,gJAAY,CAAC,IAAI,CAAC;IAC3B,EAAE,OAAO,OAAO;QACd,QAAQ,KAAK,CAAC,0BAA0B;QACxC,OAAO,gJAAY,CAAC,IAAI,CACtB;YACE,SAAS;YACT,OAAO,EAAE;YACT,OAAO;YACP,SAAS;QACX,GACA;YAAE,QAAQ;QAAI;IAElB;AACF"}}]
+}

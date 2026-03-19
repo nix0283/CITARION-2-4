@@ -1,0 +1,3 @@
+{
+  "/api/risk/killswitch/trigger/route": "app/api/risk/killswitch/trigger/route.js"
+}

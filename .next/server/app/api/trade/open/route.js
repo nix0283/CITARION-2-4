@@ -1,0 +1,12 @@
+var R=require("../../../../chunks/[turbopack]_runtime.js")("server/app/api/trade/open/route.js")
+R.c("server/chunks/[root-of-the-server]__1236df5a._.js")
+R.c("server/chunks/src_lib_eee39ac7._.js")
+R.c("server/chunks/src_lib_exchange_bybit-client_ts_839e6e5d._.js")
+R.c("server/chunks/src_lib_exchange_bitget-client_ts_068dcf93._.js")
+R.c("server/chunks/node_modules_next_dist_esm_build_templates_app-route_2826074e.js")
+R.c("server/chunks/[root-of-the-server]__e3ecfd17._.js")
+R.c("server/chunks/src_lib_exchange_binance-client_ts_1e9e573a._.js")
+R.c("server/chunks/node_modules_next_1402a1da._.js")
+R.c("server/chunks/_next-internal_server_app_api_trade_open_route_actions_5cd40740.js")
+R.m(554707)
+module.exports=R.m(554707).exports

@@ -1,0 +1,12 @@
+var R=require("../../../../chunks/[turbopack]_runtime.js")("server/app/api/bots/argus/route.js")
+R.c("server/chunks/[root-of-the-server]__2281002e._.js")
+R.c("server/chunks/src_lib_signal-parser_ts_28bd560c._.js")
+R.c("server/chunks/[root-of-the-server]__6128cba4._.js")
+R.c("server/chunks/node_modules_next_dist_esm_build_templates_app-route_5aa4808c.js")
+R.c("server/chunks/node_modules_next_1402a1da._.js")
+R.c("server/chunks/[root-of-the-server]__03a59f82._.js")
+R.c("server/chunks/[root-of-the-server]__e3ecfd17._.js")
+R.c("server/chunks/src_lib_notification-service_ts_ce339ab1._.js")
+R.c("server/chunks/_next-internal_server_app_api_bots_argus_route_actions_6a364f8c.js")
+R.m(448720)
+module.exports=R.m(448720).exports

@@ -1,0 +1,13 @@
+var R=require("../../../../chunks/[turbopack]_runtime.js")("server/app/api/telegram/webhook/route.js")
+R.c("server/chunks/[root-of-the-server]__66ac491d._.js")
+R.c("server/chunks/node_modules_next_dist_esm_build_templates_app-route_899ba1d6.js")
+R.c("server/chunks/src_lib_signal-parser_ts_28bd560c._.js")
+R.c("server/chunks/src_lib_notification-service_ts_ce339ab1._.js")
+R.c("server/chunks/[root-of-the-server]__e3ecfd17._.js")
+R.c("server/chunks/[root-of-the-server]__03a59f82._.js")
+R.c("server/chunks/src_lib_position-monitor_ts_ce4d0227._.js")
+R.c("server/chunks/node_modules_next_1402a1da._.js")
+R.c("server/chunks/[root-of-the-server]__6128cba4._.js")
+R.c("server/chunks/_next-internal_server_app_api_telegram_webhook_route_actions_1710f968.js")
+R.m(888178)
+module.exports=R.m(888178).exports

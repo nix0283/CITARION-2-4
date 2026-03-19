@@ -1,0 +1,10 @@
+var R=require("../../../chunks/[turbopack]_runtime.js")("server/app/api/notifications/route.js")
+R.c("server/chunks/[root-of-the-server]__73b72cdb._.js")
+R.c("server/chunks/src_lib_signal-parser_ts_28bd560c._.js")
+R.c("server/chunks/src_lib_notification-service_ts_ce339ab1._.js")
+R.c("server/chunks/[root-of-the-server]__e3ecfd17._.js")
+R.c("server/chunks/[root-of-the-server]__6128cba4._.js")
+R.c("server/chunks/[root-of-the-server]__03a59f82._.js")
+R.c("server/chunks/_next-internal_server_app_api_notifications_route_actions_850cb780.js")
+R.m(494483)
+module.exports=R.m(494483).exports

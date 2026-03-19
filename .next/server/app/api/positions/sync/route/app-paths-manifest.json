@@ -1,0 +1,3 @@
+{
+  "/api/positions/sync/route": "app/api/positions/sync/route.js"
+}

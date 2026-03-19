@@ -1,0 +1,3 @@
+{
+  "/api/ml/predict/price/route": "app/api/ml/predict/price/route.js"
+}

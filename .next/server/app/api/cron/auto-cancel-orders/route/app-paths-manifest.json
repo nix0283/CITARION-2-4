@@ -1,0 +1,3 @@
+{
+  "/api/cron/auto-cancel-orders/route": "app/api/cron/auto-cancel-orders/route.js"
+}

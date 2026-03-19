@@ -1,0 +1,3 @@
+{
+  "/api/ohlcv/route": "app/api/ohlcv/route.js"
+}

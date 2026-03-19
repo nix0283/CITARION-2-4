@@ -1,0 +1,3 @@
+{
+  "/api/chat/parse-signal/route": "app/api/chat/parse-signal/route.js"
+}

@@ -1,0 +1,21 @@
+{
+  "/_not-found/page": "app/_not-found/page.js",
+  "/api/account/by-type/route": "app/api/account/by-type/route.js",
+  "/api/bot/config/route": "app/api/bot/config/route.js",
+  "/api/bots/grid/route": "app/api/bots/grid/route.js",
+  "/api/bots/unified/route": "app/api/bots/unified/route.js",
+  "/api/demo/trade/route": "app/api/demo/trade/route.js",
+  "/api/exchange/route": "app/api/exchange/route.js",
+  "/api/funding/live/route": "app/api/funding/live/route.js",
+  "/api/funding/route": "app/api/funding/route.js",
+  "/api/journal/route": "app/api/journal/route.js",
+  "/api/news/route": "app/api/news/route.js",
+  "/api/notifications/route": "app/api/notifications/route.js",
+  "/api/ohlcv/route": "app/api/ohlcv/route.js",
+  "/api/portfolio/balances/route": "app/api/portfolio/balances/route.js",
+  "/api/prices/bingx/route": "app/api/prices/bingx/route.js",
+  "/api/trading/notifications/route": "app/api/trading/notifications/route.js",
+  "/api/trading/unified/close/route": "app/api/trading/unified/close/route.js",
+  "/api/trading/unified/positions/route": "app/api/trading/unified/positions/route.js",
+  "/page": "app/page.js"
+}

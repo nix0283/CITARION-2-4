@@ -1,0 +1,3 @@
+{
+  "/api/rl/train/status/route": "app/api/rl/train/status/route.js"
+}
