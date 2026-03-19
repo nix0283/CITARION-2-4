@@ -1,0 +1,20 @@
+# Dependencies - can be restored with bun install
+node_modules
+
+# Environment files - SECRETS, NEVER COMMIT
+.env*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Claude/AI configs
+.claude
+.z-ai-config
+/skills/

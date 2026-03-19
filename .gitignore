@@ -1,0 +1,48 @@
+# Full backup .gitignore - excludes only secrets and large regenerable files
+
+# dependencies (regenerable with bun install)
+node_modules/
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# python (regenerable)
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# testing
+/coverage
+
+# production
+/build
+
+# misc - system files
+.DS_Store
+*.pem
+
+# env files - SECRETS, NEVER COMMIT
+.env*
+
+# vercel
+.vercel
+
+# claude/z-ai configs
+.claude
+.z-ai-config
+
+# Skills directory
+/skills/
+
+# Temporary test/prompt folders
+test/
+prompt/
+
+# Large cache files (exceed GitHub's 50MB warning threshold)
+# These are regenerable and cause push warnings
+.next/dev/cache/turbopack/*.sst

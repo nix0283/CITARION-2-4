@@ -1,0 +1,6 @@
+{
+  "/api/bots/bb/route": "app/api/bots/bb/route.js",
+  "/api/portfolio/balances/route": "app/api/portfolio/balances/route.js",
+  "/api/prices/bingx/route": "app/api/prices/bingx/route.js",
+  "/page": "app/page.js"
+}
